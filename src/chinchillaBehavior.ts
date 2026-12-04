@@ -10,6 +10,12 @@ export interface ChinchillaShelf {
 
 export type ChinchillaBoard = 'floor' | 'lower' | 'middle' | 'upper'
 
+export interface ChinchillaJump {
+  stage: 'load' | 'flight' | 'land'
+  progress: number
+  direction: -1 | 0 | 1
+}
+
 export interface ChinchillaBehaviorFrame {
   pose: ChinchillaPose
   previousPose: ChinchillaPose
@@ -21,6 +27,7 @@ export interface ChinchillaBehaviorFrame {
   yaw: number
   wheelSpeed: number
   onWheel: boolean
+  jump?: ChinchillaJump
 }
 
 type Location = ChinchillaBoard | 'wheel'
@@ -35,10 +42,10 @@ interface Step {
   duration: number
   to?: Position
   landOn?: Location
-  lift?: number
   spin?: boolean
   path?: (progress: number) => Position
   interruptible?: boolean
+  jump?: Omit<ChinchillaJump, 'progress'>
 }
 
 const boardingOrder: readonly Location[] = ['wheel', 'floor', 'lower', 'middle', 'upper']
@@ -51,6 +58,7 @@ const ambientCues: readonly Cue[] = [
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const ease = (t: number) => t * t * (3 - 2 * t)
+const unit = (t: number) => Math.max(0, Math.min(1, t))
 
 // The animal's outline in cage units, including its long, left-swept tail.
 const turningOutline = [
@@ -114,16 +122,40 @@ export function createChinchillaBehavior(
     steps.push({ pose, duration, spin, interruptible: true })
   }
 
-  function move(to: Position, pose: ChinchillaPose, duration: number, landOn?: Location, lift = 0) {
-    steps.push({ pose, duration, to, landOn, lift })
+  function move(to: Position, pose: ChinchillaPose, duration: number, landOn?: Location) {
+    steps.push({ pose, duration, to, landOn })
   }
 
-  // Each transfer lifts clear of the starting board before crossing and plants its feet before retargeting.
-  function bridge(from: Position, to: Position, landOn: Location, lift: number, duration: number) {
-    const top = Math.max(from.y, to.y) + lift
-    move({ ...from, y: top }, 'hop', duration * 0.28)
-    move({ ...to, y: top }, 'hop', duration * 0.42, undefined, 0.002)
-    move(to, 'hop', duration * 0.30, landOn)
+  function jump(path: (progress: number) => Position, direction: ChinchillaJump['direction'], duration: number, landOn?: Location) {
+    steps.push(
+      { pose: 'hop', duration: 0.20, jump: { stage: 'load', direction } },
+      { pose: 'hop', duration, path, landOn, jump: { stage: 'flight', direction } },
+      { pose: 'hop', duration: 0.24, jump: { stage: 'land', direction } },
+    )
+  }
+
+  function boardJump(low: Position, high: Position, landOn: ChinchillaBoard, up: boolean, front: boolean, lift: number) {
+    const apex = high.y + lift
+    const crest = front ? 0.66 : 0.73
+    const facing = (high.x - low.x) * (up ? 1 : -1) > 0 ? 0.48 : 0.08
+    jump((progress) => {
+      const t = up ? progress : 1 - progress
+      // Build height early near the board edge, with continuous lateral motion through the crest.
+      const cross = ease(t ** (front ? 2.32 : 1.64))
+      const y = t <= crest
+        ? apex - (apex - low.y) * (1 - t / crest) ** 3
+        : apex - lift * ((t - crest) / (1 - crest)) ** 2
+      const curve = Math.sin(Math.PI * t) ** 2
+      const yaw = front
+        ? low.yaw + wrap(high.yaw - low.yaw) * ease(unit((t - 0.27) / 0.50))
+        : lerp(low.yaw, facing, curve)
+      return {
+        x: lerp(low.x, high.x, cross) - (front ? 0.012 * curve : 0),
+        y,
+        z: lerp(low.z, high.z, cross) + curve * (front ? -0.003 : 0.036),
+        yaw,
+      }
+    }, up ? 1 : -1, front ? 0.91 : 0.74, landOn)
   }
 
   function stage(to: Position, pose: ChinchillaPose = 'crouch', duration = 0.36) {
@@ -157,39 +189,33 @@ export function createChinchillaBehavior(
     }
 
     if (location === 'floor' || next === 'floor') {
-      const passage = { x: floor.x - 0.277, y: floor.y, z: floor.z + 0.231, yaw: -Math.PI / 2 }
+      const passage = { x: floor.x - 0.277, y: floor.y, z: floor.z + 0.231, yaw: -1.48 }
       const floorTurn = { ...passage, x: floor.x - 0.308, z: floor.z + 0.183, yaw: 0 }
       const lowerSide = { ...perches.lower, yaw: 0.32 }
-      const height = lowerSide.y + 0.034
-      const passageTop = { ...passage, y: height }
-      const turn = { x: lowerSide.x, y: height, z: floor.z + 0.130, yaw: lowerSide.yaw }
-      const overBoard = { ...lowerSide, y: height }
-      if (next === 'lower') {
+      const up = next === 'lower'
+      if (up) {
         stage(floorTurn, 'crouch', 0.34)
         stage({ ...floorTurn, yaw: passage.yaw }, 'crouch', 0.28)
         stage(passage, 'run', 0.15)
-        stage(passageTop, 'hop', 0.27)
-        stage(turn, 'hop', 0.29)
-        stage(overBoard, 'hop', 0.25)
-        move(lowerSide, 'hop', 0.20, 'lower')
       } else {
         stage(lowerSide, 'crouch', 0.29)
-        stage(overBoard, 'hop', 0.19)
-        stage(turn, 'hop', 0.25)
-        stage(passageTop, 'hop', 0.29)
-        move(passage, 'hop', 0.30, 'floor')
       }
+      boardJump(passage, lowerSide, up ? 'lower' : 'floor', up, true, 0.034)
       return
     }
 
     const high = location === 'upper' || next === 'upper'
     const other = high ? 'upper' : 'lower'
-    const middleEdge = { ...perches.middle, x: shelves.middle.x + (high ? 0.042 : -0.03), yaw: 0.32 }
+    const middleEdge = { ...perches.middle, x: shelves.middle.x + 0.012, yaw: 0.32 }
     const otherEdge = { ...perches[other], yaw: middleEdge.yaw }
-    const from = location === 'middle' ? middleEdge : otherEdge
-    const to = next === 'middle' ? middleEdge : otherEdge
-    stage(from, 'crouch', 0.38)
-    bridge(from, to, next, high ? 0.013 : 0.030, high ? 0.91 : 0.83)
+    const low = high ? middleEdge : otherEdge
+    const top = high ? otherEdge : middleEdge
+    const up = location === (high ? 'middle' : 'lower')
+    const takeoff = up ? low : top
+    if (Math.hypot(frame.x - takeoff.x, frame.z - takeoff.z) > 1e-6 || Math.abs(wrap(frame.yaw - takeoff.yaw)) > 1e-6) {
+      stage(takeoff, 'crouch', 0.32)
+    }
+    boardJump(low, top, next, up, false, high ? 0.013 : 0.030)
   }
 
   function runOnFloor() {
@@ -288,7 +314,8 @@ export function createChinchillaBehavior(
       if (!reducedMotion) request = { kind: 'approach', board: 'floor', yaw: perches.floor.yaw }
     } else if (pose === 'hop') {
       const rise = location === 'upper' ? 0.013 : 0.070
-      move({ x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }, 'hop', 0.58, undefined, rise)
+      const place = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
+      jump((t) => ({ ...place, y: place.y + 4 * rise * t * (1 - t) }), 0, 0.44)
     } else {
       if (pose === 'stand' && (frame.pose === 'side' || frame.pose === 'sleep')) hold('crouch', 0.25)
       const duration = pose === 'sleep' ? 12 + random() * 7 : pose === 'side' ? 3.2 + random() * 1.5
@@ -300,7 +327,7 @@ export function createChinchillaBehavior(
 
   function begin(step: Step) {
     active = { step, from: { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }, elapsed: 0 }
-    if (frame.pose !== step.pose) {
+    if (frame.pose !== step.pose || step.jump?.stage === 'load') {
       frame.previousPose = frame.pose
       frame.pose = step.pose
       frame.phase = 0
@@ -320,6 +347,7 @@ export function createChinchillaBehavior(
         const step = steps.shift()
         if (!step) {
           frame.wheelSpeed = 0
+          frame.jump = undefined
           break
         }
         begin(step)
@@ -332,6 +360,7 @@ export function createChinchillaBehavior(
       frame.phase += elapsed
       frame.blend = ease(Math.min(frame.phase / 0.16, 1))
       const progress = Math.min(1, active.elapsed / step.duration)
+      frame.jump = step.jump ? { ...step.jump, progress } : undefined
       if (step.path) {
         const point = step.path(progress)
         frame.x = point.x
@@ -342,7 +371,7 @@ export function createChinchillaBehavior(
         const mix = ease(progress)
         frame.x = lerp(from.x, step.to.x, mix)
         frame.z = lerp(from.z, step.to.z, mix)
-        frame.y = lerp(from.y, step.to.y, mix) + (step.lift ?? 0) * Math.sin(Math.PI * progress)
+        frame.y = lerp(from.y, step.to.y, mix)
         frame.yaw = from.yaw + wrap(step.to.yaw - from.yaw) * mix
       }
       frame.wheelSpeed = step.spin ? -2.85 * Math.min(1, active.elapsed / 0.22, (step.duration - active.elapsed) / 0.22) : 0

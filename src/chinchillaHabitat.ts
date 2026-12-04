@@ -68,7 +68,8 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     const frame = behavior.update(delta)
     animal.position.set(frame.x, frame.y, frame.z)
     animal.rotation.y = frame.yaw
-    rig.apply(frame.pose, frame.phase, frame.previousPose, frame.blend, frame.onWheel ? chinchillaWheel.treadRadius / animalScale : undefined)
+    const wheelRadius = frame.onWheel ? chinchillaWheel.treadRadius / animalScale : undefined
+    rig.apply(frame.pose, frame.phase, frame.previousPose, frame.blend, wheelRadius, frame.jump)
     if (wheel) wheel.rotation.z += (frame.wheelSpeed ?? 0) * delta
     const support = supports.find((surface) => frame.y >= surface.y - 0.012
       && Math.abs(frame.x - surface.x) < surface.width / 2 - 0.012

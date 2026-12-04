@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
+import type { ChinchillaJump } from './chinchillaBehavior'
 
 export type ChinchillaPose = 'sit' | 'stand' | 'crouch' | 'side' | 'sleep' | 'hop' | 'run' | 'play'
   | 'wipe' | 'stretch' | 'eat' | 'drink' | 'sniff' | 'groom'
@@ -16,6 +17,7 @@ interface PoseFrame {
   height: number
   forward: number
   verticalScale: number
+  lengthScale: number
   flankContact: number
   head: THREE.Vector3
   headOffset: THREE.Vector3
@@ -37,7 +39,7 @@ const tailBase = new THREE.Vector3(-0.018, 0.119, -0.230)
 
 function frame(): PoseFrame {
   return {
-    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, flankContact: 0,
+    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1, flankContact: 0,
     head: new THREE.Vector3(), headOffset: new THREE.Vector3(), tail: new THREE.Vector3(), ears: [0, 0],
     blink: 0, chew: 0, lick: 0, pellet: 0,
     paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, follow: 0 })),
@@ -50,6 +52,7 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
   out.height = lerp(from.height, to.height, blend)
   out.forward = lerp(from.forward, to.forward, blend)
   out.verticalScale = lerp(from.verticalScale, to.verticalScale, blend)
+  out.lengthScale = lerp(from.lengthScale, to.lengthScale, blend)
   out.flankContact = lerp(from.flankContact, to.flankContact, blend)
   out.head.lerpVectors(from.head, to.head, blend)
   out.headOffset.lerpVectors(from.headOffset, to.headOffset, blend)
@@ -68,6 +71,105 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
 
 function pulse(time: number, center: number, radius: number) {
   return 1 - smoothstep(Math.abs(time - center), 0, radius)
+}
+
+interface JumpKey {
+  at: number
+  body: [pitch: number, directionalPitch: number, height: number, reach: number, heightScale: number, lengthScale: number]
+  front: [height: number, reach: number, pitch: number]
+  rear: [height: number, reach: number, pitch: number]
+  follow: [headTilt: number, tailTilt: number, earTuck: number]
+}
+
+const jumpLoadEnd = 0.18
+const jumpFlightEnd = 0.80
+const jumpRest: Omit<JumpKey, 'at'> = {
+  body: [0, 0, 0, 0, 1, 1],
+  front: [0, 0, 0], rear: [0, 0, 0], follow: [0, 0, 0],
+}
+const jumpKeys: readonly JumpKey[] = [
+  { at: 0, ...jumpRest },
+  // Weight moves back over both hind feet while the shoulders stay above the forefeet.
+  { at: 0.125, body: [0.038, -0.035, -0.021, -0.024, 0.79, 0.98],
+    front: [0, 0.014, 0], rear: [0, 0.017, 0], follow: [-0.028, 0.15, -0.045] },
+  { at: jumpLoadEnd, body: [-0.092, -0.105, 0.009, 0.013, 1.03, 1.040],
+    front: [0.027, 0.023, -0.11], rear: [0, -0.035, 0], follow: [-0.022, 0.21, 0.090] },
+  // Hind feet finish the push, then all four paws gather under the body.
+  { at: 0.265, body: [-0.127, -0.115, 0.025, 0.025, 1.04, 1.055],
+    front: [0.060, 0.003, -0.26], rear: [0.035, -0.056, 0.22], follow: [0.019, 0.33, 0.14] },
+  { at: 0.442, body: [-0.029, -0.060, 0.015, 0.006, 0.93, 0.99],
+    front: [0.079, -0.023, -0.23], rear: [0.085, 0.041, -0.19], follow: [0.046, -0.034, 0.035] },
+  { at: 0.657, body: [0.072, -0.030, 0.022, 0.022, 0.98, 1.035],
+    front: [0.053, 0.061, 0.11], rear: [0.059, 0.050, -0.23], follow: [-0.060, -0.19, -0.065] },
+  // Forefeet have landed at the stage boundary; the hind feet arrive immediately after.
+  { at: jumpFlightEnd, body: [0.10, -0.028, 0.004, 0.027, 0.99, 1.018],
+    front: [0, 0.059, 0], rear: [0.028, 0.038, -0.14], follow: [-0.071, 0.11, 0.105] },
+  { at: 0.855, body: [0.082, -0.015, -0.024, 0.016, 0.79, 0.977],
+    front: [0, 0.059, 0], rear: [0, 0.037, 0], follow: [0.046, 0.26, 0.13] },
+  { at: 0.928, body: [0.013, 0, -0.005, 0.006, 0.95, 1],
+    front: [0.011, 0.028, 0.035], rear: [0, 0.018, 0], follow: [-0.021, -0.06, -0.045] },
+  { at: 1, ...jumpRest },
+]
+
+function jumpTangent(previousSlope: number, nextSlope: number) {
+  return previousSlope * nextSlope <= 0 ? 0 : 2 * previousSlope * nextSlope / (previousSlope + nextSlope)
+}
+
+function jumpValue(
+  section: number, time: number, part: Exclude<keyof JumpKey, 'at'>, channel: number,
+) {
+  const first = jumpKeys[section]
+  const second = jumpKeys[section + 1]
+  const previous = jumpKeys[section - 1]
+  const next = jumpKeys[section + 2]
+  const a = first[part][channel]
+  const b = second[part][channel]
+  const interval = second.at - first.at
+  const slope = (b - a) / interval
+  const startTangent = previous
+    ? jumpTangent((a - previous[part][channel]) / (first.at - previous.at), slope) * interval : 0
+  const endTangent = next
+    ? jumpTangent(slope, (next[part][channel] - b) / (next.at - second.at)) * interval : 0
+  const t = clamp((time - first.at) / interval, 0, 1)
+  const t2 = t * t
+  const t3 = t2 * t
+  return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * startTangent
+    + (-2 * t3 + 3 * t2) * b + (t3 - t2) * endTangent
+}
+
+function sampleTravelJump(out: PoseFrame, jump: ChinchillaJump, neutral: PoseFrame) {
+  const progress = clamp(jump.progress, 0, 1)
+  const time = jump.stage === 'load' ? jumpLoadEnd * progress
+    : jump.stage === 'flight' ? lerp(jumpLoadEnd, jumpFlightEnd, progress)
+      : lerp(jumpFlightEnd, 1, progress)
+  const section = Math.max(0, jumpKeys.findIndex(key => key.at >= time) - 1)
+  interpolate(out, neutral, neutral, 0)
+  out.pitch = jumpValue(section, time, 'body', 0) + jump.direction * jumpValue(section, time, 'body', 1)
+  out.height = jumpValue(section, time, 'body', 2)
+  out.forward = jumpValue(section, time, 'body', 3)
+  out.verticalScale = jumpValue(section, time, 'body', 4)
+  out.lengthScale = jumpValue(section, time, 'body', 5)
+  const anticipation = pulse(time, 0.157, 0.141)
+  out.head.set(jumpValue(section, time, 'follow', 0) - 0.037 * anticipation * jump.direction, 0, 0)
+  out.tail.set(jumpValue(section, time, 'follow', 1), 0.066 * Math.sin(time * tau) ** 2, 0.035 * anticipation)
+  const tuck = jumpValue(section, time, 'follow', 2)
+  out.ears[0] = tuck
+  out.ears[1] = tuck * 0.83
+  out.blink = 0.46 * pulse(time, 0.853, 0.062)
+
+  const foreLift = Math.max(0, jumpValue(section, time, 'front', 0))
+  const foreReach = jumpValue(section, time, 'front', 1)
+  const forePitch = jumpValue(section, time, 'front', 2)
+  const rearLift = Math.max(0, jumpValue(section, time, 'rear', 0))
+  const rearReach = jumpValue(section, time, 'rear', 1)
+  const rearPitch = jumpValue(section, time, 'rear', 2)
+  const width = pulse(time, 0.16, 0.145) + 0.66 * pulse(time, 0.825, 0.095)
+  out.paws[0].offset.set(-0.007 * width, foreLift, foreReach)
+  out.paws[1].offset.set(0.007 * width, foreLift * 0.91, foreReach * 0.96)
+  out.paws[2].offset.set(-0.006 * width, rearLift, rearReach)
+  out.paws[3].offset.set(0.006 * width, rearLift * 0.94, rearReach * 1.04)
+  out.paws[0].pitch = out.paws[1].pitch = forePitch
+  out.paws[2].pitch = out.paws[3].pitch = rearPitch
 }
 
 function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutral: PoseFrame) {
@@ -444,7 +546,8 @@ function minimumY(samples: Float32Array, body: THREE.Matrix4, head: THREE.Matrix
 }
 
 export function createChinchillaRig(model: THREE.Group): {
-  apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend?: number, wheelRadius?: number): void
+  apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend?: number,
+    wheelRadius?: number, jump?: ChinchillaJump): void
 } {
   const parts = model.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh)
   const shell = parts.find(part => part.name.startsWith('Cream plush coat'))
@@ -617,20 +720,27 @@ export function createChinchillaRig(model: THREE.Group): {
     flexedWhiskers = flexed
   }
 
-  function apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend = 1, wheelRadius?: number) {
+  function apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose,
+    blend = 1, wheelRadius?: number, jump?: ChinchillaJump) {
     if (pose !== activePose || previousPose !== startingPose) {
       if (activePose && activePose === previousPose) interpolate(start, current, current, 0)
       else samplePose(start, previousPose ?? pose, 0, neutral)
       activePose = pose
       startingPose = previousPose
     }
-    samplePose(target, pose, phase, neutral)
     const onWheel = wheelRadius !== undefined && wheelRadius > 0
-    interpolate(current, start, target, clamp(blend, 0, 1))
+    if (jump && pose === 'hop' && !onWheel) {
+      sampleTravelJump(target, jump, neutral)
+      const entry = jump.stage === 'load' ? Math.max(clamp(blend, 0, 1), smoothstep(jump.progress, 0.12, 0.86)) : 1
+      interpolate(current, start, target, entry)
+    } else {
+      samplePose(target, pose, phase, neutral)
+      interpolate(current, start, target, clamp(blend, 0, 1))
+    }
 
     torso.rotation.set(current.pitch, 0, current.roll)
     const flank = current.flankContact
-    torso.scale.set(lerp(1, 0.66, flank), current.verticalScale, onWheel ? 0.94 : 1)
+    torso.scale.set(lerp(1, 0.66, flank), current.verticalScale, onWheel ? 0.94 : current.lengthScale)
     torso.position.copy(hip).multiply(torso.scale).applyQuaternion(torso.quaternion).negate().add(hip)
     torso.position.y += current.height + (onWheel ? 0.018 : 0)
     torso.position.z += current.forward
