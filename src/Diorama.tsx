@@ -155,6 +155,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		let hovered: string | null = null;
 		let tap: { id: number; x: number; y: number } | null = null;
 		let lastFloorTap: { type: string; x: number; y: number; at: number } | null = null;
+		let touchSelection: { id: string; x: number; y: number; at: number } | null = null;
 		let frame = 0;
 		let width = 0;
 		let height = 0;
@@ -396,6 +397,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 
 		function pointerDown(event: PointerEvent) {
 			if (event.pointerType !== 'touch' && (event.button < 0 || event.button > 2)) return;
+			touchSelection = null;
 			cancelDwell();
 			pointerMoved = false;
 			activePointers.add(event.pointerId);
@@ -428,6 +430,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		function pointerCancel(event: PointerEvent) {
 			if (floorDwell?.touchId === event.pointerId) cancelDwell();
 			activePointers.delete(event.pointerId);
+			if (event.type === 'pointercancel') touchSelection = null;
 			if (event.type === 'pointercancel' || (event.type === 'lostpointercapture' && tap?.id === event.pointerId)) lastFloorTap = null;
 			if (tap?.id === event.pointerId) tap = null;
 			requestDraw();
@@ -440,12 +443,24 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				if (hit?.floor) tapFloor(hit.floor, event);
 				else {
 					lastFloorTap = null;
-					if (hit?.id) selectTarget(hit.id);
+					if (hit?.id && event.pointerType === 'touch') {
+						// Open the dialog on the tap's click so it cannot receive that same click.
+						touchSelection = { id: hit.id, x: event.clientX, y: event.clientY, at: performance.now() };
+					} else if (hit?.id) selectTarget(hit.id);
 				}
 			} else lastFloorTap = null;
 			if (event.pointerType === 'mouse') pointerPosition = { x: event.clientX, y: event.clientY };
 			pickNeeded = true;
 			pointerCancel(event);
+		}
+
+		function clickTouchSelection(event: MouseEvent) {
+			const selection = touchSelection;
+			touchSelection = null;
+			if (selection && performance.now() - selection.at <= 600
+				&& Math.hypot(event.clientX - selection.x, event.clientY - selection.y) <= 9) {
+				selectTarget(selection.id);
+			}
 		}
 
 		function pointerLeave(event: PointerEvent) {
@@ -514,6 +529,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		canvas.addEventListener('pointercancel', pointerCancel, true);
 		canvas.addEventListener('lostpointercapture', pointerCancel, true);
 		canvas.addEventListener('pointerleave', pointerLeave);
+		canvas.addEventListener('click', clickTouchSelection);
 		canvas.addEventListener('webglcontextlost', loseContext);
 		canvas.addEventListener('webglcontextrestored', restoreContext);
 		reduceMotion.addEventListener('change', motionPreferenceChanged);
@@ -543,6 +559,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			canvas.removeEventListener('pointercancel', pointerCancel, true);
 			canvas.removeEventListener('lostpointercapture', pointerCancel, true);
 			canvas.removeEventListener('pointerleave', pointerLeave);
+			canvas.removeEventListener('click', clickTouchSelection);
 			canvas.removeEventListener('webglcontextlost', loseContext);
 			canvas.removeEventListener('webglcontextrestored', restoreContext);
 			highlightExhibit(null);

@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { createCupBody } from './blueFlowerCup/cupBody.js'
+import { createCupDecoration } from './blueFlowerCup/cupDecoration.js'
 
 type Meridian = [radius: number, height: number][]
 type ShapePoint = (angle: number, radius: number, height: number) => THREE.Vector3
@@ -371,11 +373,11 @@ function seedPod() {
   ], ['#5c493b', '#79523e', '#a5754d', '#c8a36b', '#ddb980'], 63, 0.20)
 }
 
-function mistTeacup() {
-  return smallCeramic([
-    [0, 0], [0.113, 0], [0.137, 0.034], [0.165, 0.058], [0.196, 0.13], [0.202, 0.24],
-    [0.199, 0.306], [0.178, 0.315], [0.169, 0.295], [0.178, 0.24], [0.169, 0.14], [0.12, 0.085], [0, 0.076],
-  ], ['#5f7477', '#8e9e9a', '#b7c2b1', '#dce0c8', '#ede6d2'], 12)
+function blueFlowerCup() {
+  const cup = new THREE.Group()
+  cup.name = 'Shubo · Blue Flower Cup'
+  cup.add(createCupBody(), createCupDecoration())
+  return cup
 }
 
 function petalDish() {
@@ -448,7 +450,7 @@ export function createGalleryArtwork(id: string): THREE.Object3D | null {
     case 'reed-bottle': return reedBottle()
     case 'copper-cup': return copperCup()
     case 'seed-pod': return seedPod()
-    case 'mist-teacup': return mistTeacup()
+    case 'blue-flower-cup': return blueFlowerCup()
     case 'petal-dish': return petalDish()
     case 'collection-amber': return amberStone()
     case 'collection-shell': return spiralShell()

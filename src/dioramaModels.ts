@@ -464,9 +464,12 @@ function gallery(
   const acrylicEdge = new THREE.MeshStandardMaterial({
     color: 0xd5eeeb, transparent: true, opacity: 0.69, roughness: 0.29, depthWrite: false,
   })
-  for (const { id, x, z, width, depth, height, offset } of [
+  for (const { id, x, z, width, depth, height, offset, scale = 1, yaw = 0 } of [
     { id: 'seed-pod', x: -0.39, z: -0.37, width: 0.47, depth: 0.49, height: 0.53, offset: 0.28 },
-    { id: 'mist-teacup', x: 0.43, z: -0.16, width: 0.50, depth: 0.45, height: 0.31, offset: 0.18 },
+    {
+      id: 'blue-flower-cup', x: 0.43, z: -0.16, width: 0.50, depth: 0.45, height: 0.31,
+      offset: 0.66, scale: 0.32, yaw: 0.45,
+    },
     { id: 'petal-dish', x: -0.08, z: 0.35, width: 0.58, depth: 0.51, height: 0.145, offset: 0.08 },
   ]) {
     const riser = group(smallPlinth, x, plinthTop, z)
@@ -478,7 +481,8 @@ function gallery(
       acrylicPiece.raycast = () => undefined
     }
     keep.add(riser)
-    display(id, smallPlinth, x, plinthTop + height + 0.002, z, offset)
+    const artwork = display(id, smallPlinth, x, plinthTop + height + 0.002, z, offset, scale)
+    if (artwork) artwork.rotation.y = yaw
   }
 
 

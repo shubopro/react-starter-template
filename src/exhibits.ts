@@ -46,9 +46,9 @@ export const exhibits: readonly Exhibit[] = [
 		description: "这件小器皿放在最高的透明托架上，轮廓取自种荚。",
 	},
 	{
-		id: "mist-teacup", room: "gallery", name: "Mist Teacup", title: "雾釉茶杯",
-		category: "自作展区 · 小件示例",
-		description: "一只带小把手的茶杯，浅釉和较深的杯足让口沿与底部各有层次。",
+		id: "blue-flower-cup", room: "gallery", name: "Blue Flower Cup", title: "蓝花陶杯",
+		category: "自作展区 · 当前作品",
+		description: "米白釉外壁有凸起的钴蓝花瓣和手绘粉花。杯内是青绿色釉，杯底留有蓝色手写落款。",
 	},
 	{
 		id: "petal-dish", room: "gallery", name: "Petal Dish", title: "花瓣碟",

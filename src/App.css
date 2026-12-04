@@ -173,12 +173,14 @@
 	font: 400 19px/1 system-ui, sans-serif;
 }
 .artwork-controls button:hover { background: #e8ede2; }
+.artwork-controls .cup-angle { font-size: 13px; }
 
 @media (max-width: 610px) {
 	.artwork-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; }
 	.artwork-media { min-height: clamp(250px, 46svh, 365px); }
 	.artwork-layout .details { padding: 20px 23px 23px; }
 	.artwork-controls { bottom: 9px; padding: 2px; }
+	.cup-angles button { width: clamp(35px, 12.5vw, 44px); }
 	.detail-subtitle { margin-bottom: 10px; }
 }
 
