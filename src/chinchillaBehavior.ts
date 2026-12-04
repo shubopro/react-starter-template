@@ -36,6 +36,7 @@ type Position = Pick<ChinchillaBehaviorFrame, 'x' | 'y' | 'z' | 'yaw'>
 type Request = { kind: 'cue'; cue: Cue }
   | { kind: 'approach'; board: ChinchillaBoard; yaw: number }
   | { kind: 'avoid'; board?: ChinchillaBoard }
+  | { kind: 'descend' }
 
 interface Step {
   pose: ChinchillaPose
@@ -49,6 +50,9 @@ interface Step {
 }
 
 const boardingOrder: readonly Location[] = ['wheel', 'floor', 'lower', 'middle', 'upper']
+const boardBelow: Record<Location, ChinchillaBoard> = {
+  wheel: 'floor', floor: 'floor', lower: 'floor', middle: 'lower', upper: 'middle',
+}
 const wheel = { x: 0.286, y: 0.476, z: -0.196, yaw: Math.PI / 2 }
 const defaultFloor: ChinchillaShelf = { x: 0, y: 0.4125, z: 0, width: 1.25, depth: 0.805 }
 const ambientCues: readonly Cue[] = [
@@ -277,6 +281,15 @@ export function createChinchillaBehavior(
       if (reducedMotion) return
       request = { kind: 'cue', cue: ambientCues[ambientIndex++ % ambientCues.length] }
     }
+    if (request.kind === 'descend') {
+      if (location === 'floor') {
+        request = undefined
+        hold('ground', 5)
+        return
+      }
+      const board = boardBelow[location]
+      request = { kind: 'approach', board, yaw: perches[board].yaw }
+    }
     if (request.kind === 'avoid') {
       const avoid = request.board
       const alternatives = (['lower', 'middle', 'upper', 'floor'] as const)
@@ -398,6 +411,7 @@ export function createChinchillaBehavior(
   return {
     update,
     cue(cue: Cue) { nextRequest = { kind: 'cue', cue } },
+    descend() { nextRequest = { kind: 'descend' } },
     approach(board: ChinchillaBoard, facingYaw: number) {
       nextRequest = { kind: 'approach', board, yaw: Number.isFinite(facingYaw) ? facingYaw : perches[board].yaw }
     },

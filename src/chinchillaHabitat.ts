@@ -96,9 +96,15 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     behavior.approach(board, Math.atan2(cameraLocal.x - landing.x, cameraLocal.z - landing.z))
   }
 
+  function tap(target: ChinchillaTarget, double: boolean, cameraPosition: THREE.Vector3) {
+    if (!double) behavior.avoid(target === 'chinchilla' ? undefined : target)
+    else if (target === 'chinchilla') behavior.descend()
+    else approach(target, cameraPosition)
+  }
+
   const initialFrame = update(0)
   return {
-    cage, animal, model, bounds, shelves, initialFrame, update, pick, approach,
+    cage, animal, model, bounds, shelves, initialFrame, update, pick, approach, tap,
     avoid: behavior.avoid, cue: behavior.cue, setReducedMotion: behavior.setReducedMotion,
   }
 }

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createDiorama } from './dioramaModels';
 import type { ChinchillaBoard, ChinchillaTarget } from './chinchillaHabitat';
+import { createChinchillaTaps } from './chinchillaTaps';
 import { disposeScene } from './disposeScene';
 import { configureViewGestures } from './viewGestures';
 import { createMinnieModel } from './minnieModel';
@@ -144,6 +145,10 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		const raycaster = new THREE.Raycaster();
 		const point = new THREE.Vector2();
 		const direction = new THREE.Vector3();
+		const cageTaps = createChinchillaTaps((target, double) => {
+			chinchilla.tap(target, double, camera.position);
+			wakeChinchilla();
+		});
 		const activePointers = new Set<number>();
 		const highlightedMaterials = new Map<THREE.Mesh, MeshMaterial>();
 		let highlightedId: string | null = null;
@@ -181,6 +186,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			const nextHeight = surface.clientHeight;
 			if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
 			cancelDwell();
+			cageTaps.cancel();
 			pointerMoved = false;
 			width = nextWidth;
 			height = nextHeight;
@@ -216,7 +222,10 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function cameraChanged() {
-			if (!tap) lastFloorTap = null;
+			if (!tap) {
+				lastFloorTap = null;
+				cageTaps.cancel();
+			}
 			cancelDwell();
 			pointerMoved = false;
 			pickNeeded = true;
@@ -226,6 +235,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		function visibilityChanged() {
 			lastChinchillaFrame = 0;
 			cancelDwell();
+			cageTaps.cancel();
 			pointerMoved = false;
 			syncAnimation();
 		}
@@ -270,6 +280,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				} else if (activePointers.size) return;
 				const hit = findExhibit(candidate.x, candidate.y);
 				if (candidate.board && hit?.cageTarget === candidate.board) {
+					cageTaps.cancel();
 					chinchilla.approach(candidate.board, camera.position);
 					wakeChinchilla();
 				} else if (!candidate.board && hit?.floor) inviteFloor(hit.floor);
@@ -439,7 +450,10 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			keyboardTargetRef.current = null;
 			const isTap = event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey && activePointers.size === 1;
 			tap = isTap ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
-			if (!isTap) lastFloorTap = null;
+			if (!isTap) {
+				lastFloorTap = null;
+				cageTaps.cancel();
+			}
 			if (isTap && event.pointerType === 'touch') {
 				const hit = findExhibit(event.clientX, event.clientY);
 				const start = { x: event.clientX, y: event.clientY, touchId: event.pointerId };
@@ -455,6 +469,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 6) {
 				tap = null;
 				lastFloorTap = null;
+				cageTaps.cancel();
 			}
 			if (event.pointerType !== 'mouse') return;
 			keyboardTargetRef.current = null;
@@ -468,7 +483,10 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			if (floorDwell?.touchId === event.pointerId) cancelDwell();
 			activePointers.delete(event.pointerId);
 			if (event.type === 'pointercancel') touchSelection = null;
-			if (event.type === 'pointercancel' || (event.type === 'lostpointercapture' && tap?.id === event.pointerId)) lastFloorTap = null;
+			if (event.type === 'pointercancel' || (event.type === 'lostpointercapture' && tap?.id === event.pointerId)) {
+				lastFloorTap = null;
+				cageTaps.cancel();
+			}
 			if (tap?.id === event.pointerId) tap = null;
 			requestDraw();
 		}
@@ -477,19 +495,24 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 6) {
 				updateCutaway();
 				const hit = findExhibit(event.clientX, event.clientY);
-				if (hit?.floor) tapFloor(hit.floor, event);
-				else if (hit?.cageTarget) {
+				if (hit?.cageTarget) {
 					lastFloorTap = null;
-					chinchilla.avoid(hit.cageTarget === 'chinchilla' ? undefined : hit.cageTarget);
-					wakeChinchilla();
+					cageTaps.tap(hit.cageTarget, event);
+				} else if (hit?.floor) {
+					cageTaps.cancel();
+					tapFloor(hit.floor, event);
 				} else {
 					lastFloorTap = null;
+					cageTaps.cancel();
 					if (hit?.id && event.pointerType === 'touch') {
 						// Open the dialog on the tap's click so it cannot receive that same click.
 						touchSelection = { id: hit.id, x: event.clientX, y: event.clientY, at: performance.now() };
 					} else if (hit?.id) selectTarget(hit.id);
 				}
-			} else lastFloorTap = null;
+			} else {
+				lastFloorTap = null;
+				cageTaps.cancel();
+			}
 			if (event.pointerType === 'mouse') pointerPosition = { x: event.clientX, y: event.clientY };
 			pickNeeded = true;
 			pointerCancel(event);
@@ -508,12 +531,16 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			cancelDwell();
 			pointerMoved = false;
 			pointerPosition = null;
-			if (event.pointerType === 'mouse') lastFloorTap = null;
+			if (event.pointerType === 'mouse') {
+				lastFloorTap = null;
+				cageTaps.cancel();
+			}
 			requestDraw();
 		}
 
 		function loseContext() {
 			cancelDwell();
+			cageTaps.cancel();
 			lastChinchillaFrame = 0;
 			contextLost = true;
 			syncAnimation();
@@ -545,6 +572,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 
 		function selectTarget(id: string) {
 			cancelDwell();
+			cageTaps.cancel();
 			pointerMoved = false;
 			lastFloorTap = null;
 			if (id === minnieFoodBowlId || id === minnieWaterBowlId) {
@@ -591,6 +619,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			document.removeEventListener('visibilitychange', visibilityChanged);
 			window.removeEventListener('blur', visibilityChanged);
 			cancelDwell();
+			cageTaps.cancel();
 			window.clearInterval(animationTimer);
 			cancelAnimationFrame(frame);
 			disposeGestures();
