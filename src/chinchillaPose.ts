@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 import type { ChinchillaJump } from './chinchillaBehavior'
 
-export type ChinchillaPose = 'sit' | 'stand' | 'crouch' | 'side' | 'sleep' | 'hop' | 'run' | 'play'
+export type ChinchillaPose = 'ground' | 'sit' | 'stand' | 'crouch' | 'sleep' | 'hop' | 'run' | 'play'
   | 'wipe' | 'stretch' | 'eat' | 'drink' | 'sniff' | 'groom'
 
 interface PawPose {
@@ -18,7 +18,7 @@ interface PoseFrame {
   forward: number
   verticalScale: number
   lengthScale: number
-  flankContact: number
+  hockFullness: number
   head: THREE.Vector3
   headOffset: THREE.Vector3
   tail: THREE.Vector3
@@ -39,7 +39,7 @@ const tailBase = new THREE.Vector3(-0.018, 0.119, -0.230)
 
 function frame(): PoseFrame {
   return {
-    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1, flankContact: 0,
+    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1, hockFullness: 1,
     head: new THREE.Vector3(), headOffset: new THREE.Vector3(), tail: new THREE.Vector3(), ears: [0, 0],
     blink: 0, chew: 0, lick: 0, pellet: 0,
     paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, follow: 0 })),
@@ -53,7 +53,7 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
   out.forward = lerp(from.forward, to.forward, blend)
   out.verticalScale = lerp(from.verticalScale, to.verticalScale, blend)
   out.lengthScale = lerp(from.lengthScale, to.lengthScale, blend)
-  out.flankContact = lerp(from.flankContact, to.flankContact, blend)
+  out.hockFullness = lerp(from.hockFullness, to.hockFullness, blend)
   out.head.lerpVectors(from.head, to.head, blend)
   out.headOffset.lerpVectors(from.headOffset, to.headOffset, blend)
   out.tail.lerpVectors(from.tail, to.tail, blend)
@@ -183,18 +183,34 @@ function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutr
   const [frontLeft, frontRight, rearLeft, rearRight] = out.paws
 
   switch (pose) {
+    case 'ground':
+      break
     case 'sit':
+      out.pitch = -0.49 + 0.014 * breathe
+      out.height = -0.007 + 0.003 * breathe
+      out.forward = -0.011
+      out.hockFullness = 1.32
+      out.head.set(0.22, 0.036 * Math.sin(time * 2.4), 0.018)
+      out.tail.set(0.48, 0.085, -0.057)
+      frontLeft.follow = frontRight.follow = 1
+      frontLeft.offset.set(0.003, -0.048 + 0.004 * breathe, -0.022)
+      frontRight.offset.set(-0.007, -0.049 + 0.004 * breathe, -0.015)
+      frontLeft.pitch = 0.52
+      frontRight.pitch = 0.49
+      rearLeft.offset.set(-0.004, 0, -0.052)
+      rearRight.offset.set(0.005, 0, -0.052)
       break
     case 'stand':
-      out.pitch = -0.86 + 0.019 * breathe
-      out.height = 0.022 + 0.005 * breathe
-      out.head.set(0.31, 0.065 * Math.sin(time * 2.9), 0.02)
-      out.tail.set(0.82, 0.09, -0.08)
+      out.pitch = -0.82 + 0.020 * breathe
+      out.height = 0.024 + 0.004 * breathe
+      out.forward = 0.007
+      out.head.set(0.42, 0.046 * Math.sin(time * 2.7), 0.015)
+      out.tail.set(0.77, 0.096, -0.08)
       frontLeft.follow = frontRight.follow = 1
-      frontLeft.offset.set(0.004, -0.023 + 0.010 * breathe, -0.029)
-      frontRight.offset.set(-0.004, -0.036 + 0.006 * breathe, -0.023)
-      frontLeft.pitch = -0.17
-      frontRight.pitch = -0.14
+      frontLeft.offset.set(-0.004, -0.067 + 0.006 * breathe, -0.004)
+      frontRight.offset.set(-0.007, -0.074 + 0.004 * breathe, 0.001)
+      frontLeft.pitch = 0.64
+      frontRight.pitch = 0.60
       rearLeft.offset.z = rearRight.offset.z = -0.052
       rearLeft.offset.x = -0.007
       rearRight.offset.x = 0.007
@@ -208,26 +224,21 @@ function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutr
       frontRight.offset.set(0.004, 0, 0.016)
       rearLeft.offset.z = rearRight.offset.z = 0.009
       break
-    case 'side':
     case 'sleep':
-      out.roll = -1.52 + 0.014 * breathe
-      out.pitch = 0.030
-      out.verticalScale = 0.96 + 0.017 * breathe
-      out.flankContact = 1
-      out.head.set(0.032, 0.13, 0.045)
-      out.tail.set(0.06, -0.14, 2.47)
-      out.ears[0] = -0.11 + out.ears[0] * (pose === 'sleep' ? 0.10 : 0.46)
-      out.ears[1] = -0.53 + out.ears[1] * (pose === 'sleep' ? 0.12 : 0.42)
-      if (pose === 'sleep') out.blink = 0.96
-      frontLeft.follow = frontRight.follow = rearLeft.follow = rearRight.follow = 0.76
-      frontLeft.offset.set(-0.022, -0.115, 0.052)
-      frontRight.offset.set(-0.028, -0.075, 0.065)
-      rearLeft.offset.set(-0.023, -0.144, -0.031)
-      rearRight.offset.set(-0.034, -0.050, -0.044)
-      frontLeft.pitch = -0.09
-      frontRight.pitch = -0.13
-      rearLeft.pitch = 0.11
-      rearRight.pitch = 0.16
+      out.pitch = 0.043
+      out.roll = -0.018
+      out.height = -0.033
+      out.verticalScale = 0.77 + 0.021 * (0.5 - 0.5 * Math.cos(time * 2.05))
+      out.head.set(0.095, 0.045, 0.030)
+      out.headOffset.set(0.003, -0.017, -0.014)
+      out.tail.set(-0.12, -0.24, 0.11)
+      out.ears[0] = -0.18 + out.ears[0] * 0.16
+      out.ears[1] = -0.24 + out.ears[1] * 0.15
+      out.blink = 1
+      frontLeft.offset.set(0.005, 0, -0.019)
+      frontRight.offset.set(-0.006, 0, -0.013)
+      rearLeft.offset.set(0.008, 0, 0.025)
+      rearRight.offset.set(-0.007, 0, 0.023)
       break
     case 'hop': {
       const progress = clamp(time / 0.58, 0, 1)
@@ -295,17 +306,24 @@ function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutr
       break
     }
     case 'stretch': {
-      const reach = smoothstep(time, 0, 0.34) * (1 - smoothstep(time, 1.03, 1.57))
-      out.pitch = 0.11 * reach
-      out.height = 0.024 * reach
-      out.forward = 0.024 * reach
-      out.verticalScale = 1 - 0.115 * reach
-      out.head.set(0.25 * reach, 0, 0)
-      out.headOffset.z = 0.026 * reach
-      out.tail.set(0.52 * reach, 0.11 * reach, -0.13 * reach)
-      frontLeft.offset.set(-0.014 * reach, 0, 0.085 * reach)
-      frontRight.offset.set(0.013 * reach, 0, 0.084 * reach)
-      rearLeft.offset.z = rearRight.offset.z = -0.026 * reach
+      const extend = (begin: number, plant: number, release: number, rest: number) =>
+        smoothstep(time, begin, plant) * (1 - smoothstep(time, release, rest))
+      const reach = extend(0.10, 0.62, 1.43, 1.98)
+      const leftStep = extend(0.03, 0.34, 1.55, 1.88)
+      const rightStep = extend(0.12, 0.45, 1.42, 1.78)
+      out.pitch = 0.155 * reach
+      out.height = -0.003 * reach
+      out.forward = 0.010 * reach
+      out.verticalScale = 1 - 0.145 * reach
+      out.lengthScale = 1 + 0.092 * reach
+      out.head.set(0.145 * reach, 0.04 * reach, 0.018 * reach)
+      out.headOffset.set(0, -0.009 * reach, 0.037 * reach)
+      out.tail.set(0.40 * reach, 0.16 * reach, -0.11 * reach)
+      frontLeft.offset.set(-0.013 * leftStep, 0.012 * Math.sin(Math.PI * leftStep), 0.111 * leftStep)
+      frontRight.offset.set(0.012 * rightStep, 0.012 * Math.sin(Math.PI * rightStep), 0.104 * rightStep)
+      rearLeft.offset.set(-0.004 * reach, 0, -0.043 * reach)
+      rearRight.offset.set(0.004 * reach, 0, -0.041 * reach)
+      out.blink = Math.max(out.blink, 0.66 * reach)
       break
     }
     case 'eat': {
@@ -674,9 +692,7 @@ export function createChinchillaRig(model: THREE.Group): {
     const arm = leg.arm
     if (!arm) return
     const stretchSupport = 0.64 * smoothstep(current.forward, 0, 0.019) * smoothstep(current.pitch, 0.035, 0.095)
-    const hindSupport = arm.hind
-      ? Math.max(smoothstep(-current.pitch, 0.18, 0.38), 0.71 * current.flankContact, stretchSupport)
-      : 1
+    const hindSupport = arm.hind ? Math.max(smoothstep(-current.pitch, 0.18, 0.38), stretchSupport) : 1
     if (arm.hind) {
       arm.mesh.visible = hindSupport > 0
       if (!arm.mesh.visible) return
@@ -688,8 +704,9 @@ export function createChinchillaRig(model: THREE.Group): {
     arm.mesh.position.copy(armRoot).lerp(armWrist, 0.5)
     arm.mesh.quaternion.setFromUnitVectors(arm.axis, armDirection.multiplyScalar(1 / length)).multiply(arm.rotation)
     arm.mesh.scale.copy(arm.scale)
-    arm.mesh.scale.x *= hindSupport
-    arm.mesh.scale.y *= hindSupport
+    const fullness = hindSupport * (arm.hind ? current.hockFullness : 1)
+    arm.mesh.scale.x *= fullness
+    arm.mesh.scale.y *= fullness
     arm.mesh.scale.z *= length / arm.length
   }
 
@@ -739,14 +756,11 @@ export function createChinchillaRig(model: THREE.Group): {
     }
 
     torso.rotation.set(current.pitch, 0, current.roll)
-    const flank = current.flankContact
-    torso.scale.set(lerp(1, 0.66, flank), current.verticalScale, onWheel ? 0.94 : current.lengthScale)
+    torso.scale.set(1, current.verticalScale, onWheel ? 0.94 : current.lengthScale)
     torso.position.copy(hip).multiply(torso.scale).applyQuaternion(torso.quaternion).negate().add(hip)
     torso.position.y += current.height + (onWheel ? 0.018 : 0)
     torso.position.z += current.forward
     head.position.copy(neck).add(current.headOffset)
-    head.position.x += 0.041 * flank
-    head.position.z += 0.010 * flank
     if (onWheel) {
       head.position.y += 0.006
       head.position.z -= 0.018
@@ -761,8 +775,7 @@ export function createChinchillaRig(model: THREE.Group): {
     headMatrix.multiplyMatrices(torso.matrix, head.matrix).multiply(inverseNeck)
     tailMatrix.multiplyMatrices(torso.matrix, tailPivot.matrix).multiply(inverseTail)
     const bottom = minimumY(samples, torso.matrix, headMatrix, tailMatrix, onWheel ? wheelRadius : undefined)
-    const settlingGap = 0.0045 + 0.004 * flank * (1 - flank)
-    const correction = Math.max(0, 0.006 - bottom) * (1 - flank) + (settlingGap - bottom) * flank
+    const correction = Math.max(0, 0.006 - bottom)
     if (correction !== 0) {
       torso.position.y += correction
       torso.updateMatrix()

@@ -52,8 +52,9 @@ const boardingOrder: readonly Location[] = ['wheel', 'floor', 'lower', 'middle',
 const wheel = { x: 0.286, y: 0.476, z: -0.196, yaw: Math.PI / 2 }
 const defaultFloor: ChinchillaShelf = { x: 0, y: 0.4125, z: 0, width: 1.25, depth: 0.805 }
 const ambientCues: readonly Cue[] = [
-  'sniff', 'play', 'stand', 'hop', 'eat', 'drink', 'wheel', 'groom', 'side', 'run', 'sleep', 'stretch', 'sit',
+  'sit', 'stretch', 'stand', 'sniff', 'play', 'hop', 'eat', 'drink', 'wheel', 'groom', 'run', 'sleep',
 ]
+const middleBoardCues: readonly ChinchillaPose[] = ['sit', 'stand', 'stretch', 'sleep', 'groom', 'wipe']
 
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -105,10 +106,12 @@ export function createChinchillaBehavior(
     middle: { x: shelves.middle.x - 0.03, y: shelves.middle.y, z: shelves.middle.z + 0.065, yaw: 0.53 },
     upper: { x: shelves.upper.x + 0.047, y: shelves.upper.y, z: shelves.upper.z + 0.05, yaw: 0.32 },
   }
+  const stretchEntry = { ...perches.middle, yaw: 0.32 }
+  const stretchPerch = { ...stretchEntry, z: shelves.middle.z }
   const foodPerch = { x: floor.x + 0.137, y: floor.y, z: floor.z + 0.195, yaw: Math.PI / 2 }
   const drinkPerch = { x: floor.x - 0.30, y: floor.y, z: floor.z + 0.282, yaw: -Math.PI / 2 + 0.115 }
   const frame: ChinchillaBehaviorFrame = {
-    ...perches.middle, pose: 'sit', previousPose: 'sit', phase: 0, blend: 1, wheelSpeed: 0, onWheel: false,
+    ...perches.middle, pose: 'ground', previousPose: 'ground', phase: 0, blend: 1, wheelSpeed: 0, onWheel: false,
   }
   let reducedMotion = options.reducedMotion ?? false
   let location: Location = 'middle'
@@ -290,14 +293,14 @@ export function createChinchillaBehavior(
       const place = perches[request.board]
       const facing = facingOnBoard(place, request.yaw, frame.yaw)
       stage({ ...place, yaw: facing }, 'crouch', 0.42)
-      hold('sit', 5 + random() * 3.5)
+      hold('ground', 5 + random() * 3.5)
       request = undefined
       return
     }
 
     const pose = request.cue
     const required = pose === 'wheel' ? 'wheel' : pose === 'run' || pose === 'eat' || pose === 'drink' ? 'floor'
-      : pose === 'stand' || pose === 'side' || pose === 'sleep' || pose === 'stretch' || pose === 'groom' || pose === 'wipe' ? 'middle'
+      : middleBoardCues.includes(pose) ? 'middle'
         : location === 'wheel' ? 'floor' : location
     if (location !== required) {
       travel(required)
@@ -316,13 +319,19 @@ export function createChinchillaBehavior(
       const rise = location === 'upper' ? 0.013 : 0.070
       const place = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
       jump((t) => ({ ...place, y: place.y + 4 * rise * t * (1 - t) }), 0, 0.44)
+    } else if (pose === 'stretch') {
+      // Turn with room for the tail, then back up so the extended forepaws land on wood.
+      if (Math.abs(wrap(frame.yaw - stretchEntry.yaw)) > Math.PI / 2) stage(perches.middle)
+      stage(stretchEntry, 'crouch', 0.28)
+      stage(stretchPerch, 'crouch', 0.32)
+      hold('stretch', 2.4)
+      stage(stretchEntry, 'crouch', 0.30)
     } else {
-      if (pose === 'stand' && (frame.pose === 'side' || frame.pose === 'sleep')) hold('crouch', 0.25)
-      const duration = pose === 'sleep' ? 12 + random() * 7 : pose === 'side' ? 3.2 + random() * 1.5
-        : pose === 'sit' ? 5 : pose === 'groom' ? 2.9 : pose === 'crouch' || pose === 'stretch' ? 2.4 : 1.65
+      const duration = pose === 'sleep' ? 12 + random() * 7 : pose === 'sit' || pose === 'ground' ? 5
+        : pose === 'groom' ? 2.9 : pose === 'crouch' || pose === 'stand' ? 2.4 : 1.65
       hold(pose, duration)
     }
-    if (pose !== 'sleep' && pose !== 'side' && pose !== 'sit') hold('sit', 2.6 + random() * 2.5)
+    if (pose !== 'sleep' && pose !== 'sit' && pose !== 'ground') hold('ground', 2.6 + random() * 2.5)
   }
 
   function begin(step: Step) {
@@ -338,8 +347,10 @@ export function createChinchillaBehavior(
   function update(delta: number): ChinchillaBehaviorFrame {
     let remaining = Number.isFinite(delta) ? Math.max(0, Math.min(delta, 0.12)) : 0
     if (nextRequest && active?.step.interruptible) {
+      const leavingStretch = active.step.pose === 'stretch'
       active = undefined
       steps = []
+      if (leavingStretch) stage(stretchEntry, 'crouch', 0.30)
     }
     for (let count = 0; count < 12; count++) {
       if (!active) {
@@ -385,7 +396,7 @@ export function createChinchillaBehavior(
     return { ...frame }
   }
 
-  if (!reducedMotion) hold('sit', 5)
+  if (!reducedMotion) hold('ground', 5)
 
   return {
     update,
