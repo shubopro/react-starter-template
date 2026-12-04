@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { createMinnieCoatGeometry, createMinnieCoatMaps } from './minnieCoat'
 import { minnieGaits, sampleMinnieGait, sampleMinnieGallop, solveMinnieLeg } from './minnieGait'
 
 export type MinnieMotion = 'idle' | 'walk' | 'run' | 'scratch' | 'yawn' | 'pet' | 'pant' | 'snack' | 'eat' | 'drink' | 'sleep' | 'wake'
@@ -18,14 +19,6 @@ const bowlFillRise = {
 
 function timer(seconds: number, length: number, rampIn: number, rampOut: number) {
   return smooth(seconds, 0, rampIn) * (1 - smooth(seconds, length - rampOut, length))
-}
-
-function randomSequence(seed: number) {
-  let value = seed
-  return () => {
-    value = (Math.imul(value, 1664525) + 1013904223) >>> 0
-    return value / 4294967296
-  }
 }
 
 function pivot(parent: THREE.Group, x = 0, y = 0, z = 0) {
@@ -102,33 +95,6 @@ function muzzleFleece(x: number, y: number, z: number, noise: number) {
   return fleeceTone(0.07 + cheek * (0.45 + streak * (x > 0 ? 0.60 : 0.47)), noise)
 }
 
-function fleeceBump() {
-  if (typeof document === 'undefined') return null
-  const canvas = document.createElement('canvas')
-  const size = 384
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.fillStyle = '#808080'
-  ctx.fillRect(0, 0, size, size)
-  ctx.lineCap = 'round'
-  const random = randomSequence(421)
-  for (let index = 0; index < 1570; index++) {
-    const x = random() * size
-    const y = random() * size
-    const turn = random() * cycle
-    const curlRadius = 1.5 + random() * 4.6
-    ctx.strokeStyle = index % 2 === 0 ? '#cecece74' : '#37373759'
-    ctx.lineWidth = 1.1 + random() * 1.4
-    ctx.beginPath()
-    ctx.arc(x, y, curlRadius, turn, turn + Math.PI * 1.34)
-    ctx.stroke()
-  }
-  const map = new THREE.CanvasTexture(canvas)
-  map.anisotropy = 4
-  return map
-}
-
 export function createMinnieModel(): {
   root: THREE.Group
   pose: (motion: MinnieMotion, seconds: number, bowlLevel?: number) => void
@@ -138,14 +104,15 @@ export function createMinnieModel(): {
   root.scale.setScalar(0.97)
   const body = pivot(root)
   const smoothGeometry = new THREE.SphereGeometry(1, 20, 14)
-  const woolGeometry = new THREE.SphereGeometry(1, 52, 36)
   const pawGeometry = new RoundedBoxGeometry(0.071, 0.041, 0.079, 2, 0.017)
 
   const material = (color: number, roughness = 0.86) => new THREE.MeshStandardMaterial({ color, roughness })
   const coat = material(0x303438)
-  const bumpMap = fleeceBump()
+  const { map, normalMap } = createMinnieCoatMaps()
   const paintedFleece = new THREE.MeshPhysicalMaterial({
-    vertexColors: true, roughness: 1, specularIntensity: 0.32, bumpMap, bumpScale: 0.0088,
+    vertexColors: true, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0.19,
+    map, normalMap, normalScale: new THREE.Vector2(0.85, 0.85),
+    sheen: 0.045, sheenColor: new THREE.Color(0xa6a29d), sheenRoughness: 0.83,
   })
   const dark = material(0x22262a)
   const muzzle = material(0x2c3032)
@@ -175,39 +142,8 @@ export function createMinnieModel(): {
     mask?: (x: number, y: number, z: number) => boolean, profile?: FleeceProfile,
   ) {
     const hull = pivot(parent, ...position)
-    const base = woolGeometry.clone()
-    const vertices = base.attributes.position
-    const colors = new Float32Array(vertices.count * 3)
-    const tint = new THREE.Color()
-    const normal = new THREE.Vector3()
-    const phase = randomSequence(seed)() * cycle
-    const curlDepth = Math.max(1, size[2] / 0.145)
-    for (let index = 0; index < vertices.count; index++) {
-      const px = vertices.getX(index)
-      const py = vertices.getY(index)
-      const pz = vertices.getZ(index)
-      const [x, y, z] = profile ? profile(px, py, pz) : [px, py, pz]
-      const covered = !mask || mask(x, y, z)
-      const grain = 0.48 + 0.16 * Math.sin(14 * x + 12 * y + 17 * z + phase)
-        * Math.cos(15 * z - 9 * x - 6 * y)
-        + 0.12 * Math.sin(29 * x + 22 * y - 24 * z)
-      const shade = covered ? color(x, y, z, grain) : paint.color.getHex()
-      tint.setHex(shade).lerp(paint.color, 0.22).toArray(colors, index * 3)
-      if (covered) {
-        // Overlapping waves give the wool short, rounded curls on a single continuous surface.
-        const depth = z * curlDepth
-        const curls = 0.46 + 0.26 * Math.sin(9.5 * x + 8.5 * y + 3.1 * depth + phase)
-          * Math.cos(11.6 * depth - 7.2 * y + phase)
-          + 0.17 * Math.sin(18.3 * y + 8.7 * depth - 11.2 * x + phase)
-          + 0.10 * Math.sin(24.8 * x + 27.8 * y + 29.9 * depth)
-        const offset = woolLength * (0.08 + 0.55 * curls)
-        normal.set(px / size[0], py / size[1], pz / size[2]).normalize().multiplyScalar(offset)
-        vertices.setXYZ(index, x + normal.x / size[0], y + normal.y / size[1], z + normal.z / size[2])
-      }
-    }
-    base.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    base.computeVertexNormals()
-    const wool = new THREE.Mesh(base, paintedFleece)
+    const geometry = createMinnieCoatGeometry({ size, undercoat: paint.color, length: woolLength, seed, color, mask, profile })
+    const wool = new THREE.Mesh(geometry, paintedFleece)
     wool.scale.set(...size)
     wool.castShadow = wool.receiveShadow = true
     hull.add(wool)
@@ -249,10 +185,10 @@ export function createMinnieModel(): {
     (_x, y, _z, noise) => fleeceTone(0.08 + 0.12 * smooth(y, 0.24, 0.8), noise))
   tailTip.rotation.x = -0.57
 
-  const headRest = 0.456
+  const headRest = 0.438
   const headForward = 0.132
   const head = pivot(body, 0, headRest, headForward)
-  const neck = volumeWithFleece(head, [0, 0.010, 0.032], [0.069, 0.110, 0.063], coat, 0.021, 198,
+  const neck = volumeWithFleece(head, [0, 0.010, 0.032], [0.069, 0.094, 0.063], coat, 0.021, 198,
     (x, y, z, noise) => fleeceTone(0.12 + 0.61 * smooth(z, 0.42, 0.88) * fleckBand(x, -0.29, 0.59)
       * (1 - smooth(y, 0.06, 0.70)), noise))
   neck.rotation.x = 0.16
@@ -349,7 +285,7 @@ export function createMinnieModel(): {
 
   const pawRest = 0.024
   const hipHeight = 0.315
-  const legLengthScale = 0.90
+  const legLengthScale = 0.85
   const bodyLowering = (hipHeight - pawRest) * (1 - legLengthScale)
   const legs = [false, true].flatMap((rear, row) => [-1, 1].map((side, index) => {
     const upperLength = (rear ? 0.126 : 0.127) * legLengthScale
@@ -432,10 +368,11 @@ export function createMinnieModel(): {
   function restOnMat(resting: number, eyesClosed: number, breath: number) {
     const headDown = smooth(resting, 0.28, 1)
     const breathRise = 0.0032 * breath * resting
-    body.position.y = -bodyLowering - 0.181 * resting + breathRise
+    // The final lying position is set by the mat, independently of standing height.
+    body.position.y = THREE.MathUtils.lerp(-bodyLowering, -0.210, resting) + breathRise
     body.rotation.set(0.035 * resting, 0, 0.041 * resting)
     flexTrunk(0.22 * resting)
-    head.position.y -= 0.192 * headDown + breathRise * 0.85
+    head.position.y -= (headRest - 0.264) * headDown + breathRise * 0.85
     head.position.z -= 0.015 * headDown
     head.rotation.set(0.24 * headDown, -0.12 * headDown, 0.12 * headDown)
     neck.position.set(0, 0.010 + 0.041 * headDown, 0.032 - 0.028 * headDown)
@@ -584,7 +521,8 @@ export function createMinnieModel(): {
       const fillHeight = bowlFillRise[motion][fill] ?? 0
       body.position.y -= 0.023 * active
       body.rotation.x = 0.079 * active
-      head.position.y += ((drinking ? -0.008 : -0.082) + fillHeight) * active
+      // Reach the food or water surface from the lowered standing pose.
+      head.position.y += ((drinking ? 0.025 : -0.049) + fillHeight) * active
         + (drinking ? -0.012 : 0.014) * beat * feeding
       head.position.z += (drinking || fill > 1 ? 0.110 : 0.144) * reach
       head.rotation.x = 1.049 * active + (drinking ? 0.018 : 0.034) * beat * feeding
