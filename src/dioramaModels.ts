@@ -468,7 +468,7 @@ function gallery(
     { id: 'seed-pod', x: -0.39, z: -0.37, width: 0.47, depth: 0.49, height: 0.53, offset: 0.28 },
     {
       id: 'blue-flower-cup', x: 0.43, z: -0.16, width: 0.50, depth: 0.45, height: 0.31,
-      offset: 0.66, scale: 0.32, yaw: 0.45,
+      offset: 0.66, scale: 0.27, yaw: 0.45,
     },
     { id: 'petal-dish', x: -0.08, z: 0.35, width: 0.58, depth: 0.51, height: 0.145, offset: 0.08 },
   ]) {
