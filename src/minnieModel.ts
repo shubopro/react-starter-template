@@ -580,12 +580,13 @@ export function createMinnieModel(): {
       const reach = smooth(seconds, 0, 0.27) * active
       const beat = 0.5 + 0.5 * Math.sin(seconds * (drinking ? 28 : 22))
       const feeding = smooth(active, 0.75, 1)
-      const fillHeight = bowlFillRise[motion][THREE.MathUtils.clamp(Math.round(bowlLevel), 0, 8)] ?? 0
+      const fill = THREE.MathUtils.clamp(Math.round(bowlLevel), 0, 8)
+      const fillHeight = bowlFillRise[motion][fill] ?? 0
       body.position.y -= 0.023 * active
       body.rotation.x = 0.079 * active
       head.position.y += ((drinking ? -0.008 : -0.082) + fillHeight) * active
         + (drinking ? -0.012 : 0.014) * beat * feeding
-      head.position.z += 0.110 * reach
+      head.position.z += (drinking || fill > 1 ? 0.110 : 0.144) * reach
       head.rotation.x = 1.049 * active + (drinking ? 0.018 : 0.034) * beat * feeding
       head.rotation.y *= 1 - active
       jaw.rotation.x = (drinking ? 0.066 + 0.091 * beat : 0.05 + 0.19 * beat) * feeding
