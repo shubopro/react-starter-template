@@ -20,6 +20,8 @@ interface PoseFrame {
   lengthScale: number
   hockFullness: number
   seat: number
+  lumbar: number
+  thoracic: number
   head: THREE.Vector3
   headOffset: THREE.Vector3
   tail: THREE.Vector3
@@ -35,6 +37,9 @@ const tau = Math.PI * 2
 const { clamp, lerp, smoothstep } = THREE.MathUtils
 const forwards = new THREE.Vector3(0, 0, 1)
 const hip = new THREE.Vector3(0, 0.080, -0.151)
+const pelvis = new THREE.Vector3(0, 0.140, -0.182)
+const waist = new THREE.Vector3(0, 0.133, -0.101)
+const ribCage = new THREE.Vector3(0, 0.160, 0.018)
 const neck = new THREE.Vector3(0, 0.152, 0.087)
 const tailBase = new THREE.Vector3(-0.018, 0.119, -0.230)
 const seatedPitch = -0.49
@@ -42,7 +47,8 @@ const seatedHeight = -0.025
 
 function frame(): PoseFrame {
   return {
-    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1, hockFullness: 1, seat: 0,
+    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1,
+    hockFullness: 1, seat: 0, lumbar: 0, thoracic: 0,
     head: new THREE.Vector3(), headOffset: new THREE.Vector3(), tail: new THREE.Vector3(), ears: [0, 0],
     blink: 0, chew: 0, lick: 0, pellet: 0,
     paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, follow: 0 })),
@@ -58,6 +64,8 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
   out.lengthScale = lerp(from.lengthScale, to.lengthScale, blend)
   out.hockFullness = lerp(from.hockFullness, to.hockFullness, blend)
   out.seat = lerp(from.seat, to.seat, blend)
+  out.lumbar = lerp(from.lumbar, to.lumbar, blend)
+  out.thoracic = lerp(from.thoracic, to.thoracic, blend)
   out.head.lerpVectors(from.head, to.head, blend)
   out.headOffset.lerpVectors(from.headOffset, to.headOffset, blend)
   out.tail.lerpVectors(from.tail, to.tail, blend)
@@ -190,24 +198,32 @@ function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutr
     case 'ground':
       break
     case 'sit':
+    case 'stretch': {
+      const reach = pose === 'stretch' ? smoothstep(time, 0.08, 0.67) * (1 - smoothstep(time, 1.38, 2.08)) : 0
       out.pitch = seatedPitch
       out.height = seatedHeight
       out.forward = -0.011
       out.hockFullness = 1.18
       out.seat = 1
-      out.head.set(0.22, 0.036 * Math.sin(time * 2.4), 0.018)
-      out.headOffset.y = 0.002 * breathe
+      out.lumbar = -0.295 - 0.137 * reach + 0.015 * breathe
+      out.thoracic = -0.244 - 0.109 * reach - 0.007 * breathe
+      out.head.set(0.22 - out.lumbar - out.thoracic - 0.16 * reach, 0.036 * Math.sin(time * 2.4), 0.018)
+      out.headOffset.set(0, 0.002 * breathe + 0.005 * reach, 0.011 * reach)
       out.tail.set(0.48, 0.085, -0.057)
       frontLeft.follow = frontRight.follow = 1
-      frontLeft.offset.set(0.003, -0.048 + 0.004 * breathe, -0.022)
-      frontRight.offset.set(-0.007, -0.049 + 0.004 * breathe, -0.015)
-      frontLeft.pitch = 0.52
-      frontRight.pitch = 0.49
+      frontLeft.offset.set(0.003 - 0.012 * reach, -0.104 + 0.004 * breathe + 0.014 * reach, -0.002 + 0.019 * reach)
+      frontRight.offset.set(-0.007 + 0.011 * reach, -0.105 + 0.004 * breathe + 0.011 * reach, 0.004 + 0.013 * reach)
+      frontLeft.pitch = 0.84 - 0.11 * reach
+      frontRight.pitch = 0.81 - 0.11 * reach
       rearLeft.offset.set(-0.004, 0, -0.033)
       rearRight.offset.set(0.005, 0, -0.029)
+      out.blink = Math.max(out.blink, 0.66 * reach)
       break
+    }
     case 'stand':
-      out.pitch = -0.82 + 0.020 * breathe
+      out.pitch = -0.67 + 0.018 * breathe
+      out.lumbar = -0.105
+      out.thoracic = -0.095 + 0.002 * breathe
       out.height = 0.024 + 0.004 * breathe
       out.forward = 0.007
       out.head.set(0.42, 0.046 * Math.sin(time * 2.7), 0.015)
@@ -311,27 +327,6 @@ function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutr
       out.blink = Math.max(out.blink, 0.53 * swipe)
       break
     }
-    case 'stretch': {
-      const extend = (begin: number, plant: number, release: number, rest: number) =>
-        smoothstep(time, begin, plant) * (1 - smoothstep(time, release, rest))
-      const reach = extend(0.10, 0.62, 1.43, 1.98)
-      const leftStep = extend(0.03, 0.34, 1.55, 1.88)
-      const rightStep = extend(0.12, 0.45, 1.42, 1.78)
-      out.pitch = 0.155 * reach
-      out.height = -0.003 * reach
-      out.forward = 0.010 * reach
-      out.verticalScale = 1 - 0.145 * reach
-      out.lengthScale = 1 + 0.092 * reach
-      out.head.set(0.145 * reach, 0.04 * reach, 0.018 * reach)
-      out.headOffset.set(0, -0.009 * reach, 0.037 * reach)
-      out.tail.set(0.40 * reach, 0.16 * reach, -0.11 * reach)
-      frontLeft.offset.set(-0.013 * leftStep, 0.012 * Math.sin(Math.PI * leftStep), 0.111 * leftStep)
-      frontRight.offset.set(0.012 * rightStep, 0.012 * Math.sin(Math.PI * rightStep), 0.104 * rightStep)
-      rearLeft.offset.set(-0.004 * reach, 0, -0.043 * reach)
-      rearRight.offset.set(0.004 * reach, 0, -0.041 * reach)
-      out.blink = Math.max(out.blink, 0.66 * reach)
-      break
-    }
     case 'eat': {
       const nibble = 0.5 - 0.5 * Math.cos(time * tau * 4.75)
       out.pitch = -0.55
@@ -402,6 +397,13 @@ function neckWeight(z: number) {
   return smoothstep(z, 0.049, 0.132)
 }
 
+function spineWeights(z: number, weights: THREE.Vector3) {
+  const neck = neckWeight(z)
+  const lumbar = (1 - neck) * smoothstep(z, -0.071, 0.011)
+  const thoracic = smoothstep(z, -0.035, 0.047)
+  return weights.set(lumbar * (1 - thoracic), lumbar * thoracic, neck)
+}
+
 function seatMorph(mesh: THREE.Mesh, stop: number, contactHeight: number) {
   const positions = mesh.geometry.getAttribute('position')
   const delta = new Float32Array(positions.count * 3)
@@ -432,16 +434,21 @@ function skin(mesh: THREE.Mesh, parent: THREE.Group, isTailVertex: (index: numbe
   const points = mesh.geometry.getAttribute('position')
   const joints = new Uint16Array(points.count * 4)
   const weights = new Float32Array(points.count * 4)
+  const spine = new THREE.Vector3()
   for (let index = 0; index < points.count; index++) {
     const start = index * 4
     if (isTailVertex(index)) {
       joints[start] = 2
       weights[start] = 1
     } else {
-      const head = neckWeight(points.getZ(index))
+      spineWeights(points.getZ(index), spine)
       joints[start + 1] = 1
-      weights[start] = 1 - head
-      weights[start + 1] = head
+      joints[start + 2] = 3
+      joints[start + 3] = 4
+      weights[start] = 1 - spine.x - spine.y - spine.z
+      weights[start + 1] = spine.z
+      weights[start + 2] = spine.x
+      weights[start + 3] = spine.y
     }
   }
   mesh.geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4))
@@ -538,6 +545,11 @@ function groundSamples(body: THREE.Mesh, tail: THREE.Mesh, coat: THREE.Mesh, tai
   const rump: number[] = []
   const skull: THREE.Vector3[] = []
   const plume: THREE.Vector3[] = []
+  const curved: number[] = []
+  const lumbarPoints: THREE.Vector3[] = []
+  const thoracicPoints: THREE.Vector3[] = []
+  const pelvisPoints: THREE.Vector3[] = []
+  const weights = new THREE.Vector3()
   for (const mesh of [body, tail, coat]) {
     const point = mesh.geometry.getAttribute('position')
     const seat = mesh.geometry.morphAttributes.position?.[0]
@@ -545,14 +557,21 @@ function groundSamples(body: THREE.Mesh, tail: THREE.Mesh, coat: THREE.Mesh, tai
       const z = point.getZ(index)
       const tailVertex = mesh === tail || (mesh === coat && index >= tailFiberStart)
       const weight = tailVertex ? -1 : neckWeight(z)
+      const position = new THREE.Vector3().fromBufferAttribute(point, index)
+      const dy = seat?.getY(index) ?? 0
+      if (!tailVertex && weight !== 1 && dy === 0) {
+        const { x: lumbar, y: thoracic } = spineWeights(z, weights)
+        if (lumbar === 1) lumbarPoints.push(position)
+        else if (thoracic === 1) thoracicPoints.push(position)
+        else if (lumbar === 0 && thoracic === 0 && weight === 0) pelvisPoints.push(position)
+        else curved.push(position.x, position.y, position.z, lumbar, thoracic, weight)
+      }
       if (weight > 0 && weight < 1) {
-        data.push(point.getX(index), point.getY(index), z, weight)
+        data.push(position.x, position.y, z, weight)
         continue
       }
-      const position = new THREE.Vector3().fromBufferAttribute(point, index)
       if (weight === 0) {
         trunk.push(position)
-        const dy = seat?.getY(index) ?? 0
         if (seat && dy !== 0) rump.push(position.x, position.y, position.z, dy, seat.getZ(index))
         else seatedTrunk.push(position)
       } else {
@@ -567,14 +586,25 @@ function groundSamples(body: THREE.Mesh, tail: THREE.Mesh, coat: THREE.Mesh, tai
   for (const [points, weight, destination] of [
     [trunk, 0, rest], [seatedTrunk, 0, seated], [skull, 1, data], [plume, -1, data],
   ] as const) addHullSamples(destination, points, weight)
+  for (const [points, lumbar, thoracic, skullWeight] of [
+    [pelvisPoints, 0, 0, 0], [lumbarPoints, 1, 0, 0], [thoracicPoints, 0, 1, 0], [skull, 0, 0, 1], [plume, 0, 0, -1],
+  ] as const) {
+    for (const point of hullCorners(points)) curved.push(point.x, point.y, point.z, lumbar, thoracic, skullWeight)
+  }
   return {
     rest: new Float32Array([...data, ...rest]),
     seated: new Float32Array([...data, ...seated]),
     rump: new Float32Array(rump),
+    curved: new Float32Array(curved),
   }
 }
 
 function addHullSamples(data: number[], points: THREE.Vector3[], weight: number) {
+  for (const point of hullCorners(points)) data.push(point.x, point.y, point.z, weight)
+}
+
+function hullCorners(points: THREE.Vector3[]) {
+  if (points.length < 4) return points
   const corners = new Set<THREE.Vector3>()
   const hull = new ConvexHull().setFromPoints(points)
   for (const face of hull.faces) {
@@ -583,7 +613,7 @@ function addHullSamples(data: number[], points: THREE.Vector3[], weight: number)
     corners.add(edge.next.head().point)
     corners.add(edge.prev.head().point)
   }
-  for (const point of corners) data.push(point.x, point.y, point.z, weight)
+  return corners
 }
 
 function treadRise(forward: number, radius: number) {
@@ -625,6 +655,29 @@ function rumpMinimumY(samples: Float32Array, body: THREE.Matrix4, seat: number) 
   return min
 }
 
+function curvedMinimumY(samples: Float32Array, body: THREE.Matrix4, lumbar: THREE.Matrix4,
+  chest: THREE.Matrix4, head: THREE.Matrix4, tail: THREE.Matrix4) {
+  const b = body.elements
+  const l = lumbar.elements
+  const c = chest.elements
+  const h = head.elements
+  const t = tail.elements
+  let min = Infinity
+  for (let index = 0; index < samples.length; index += 6) {
+    const x = samples[index]
+    const y = samples[index + 1]
+    const z = samples[index + 2]
+    const skull = samples[index + 5]
+    const base = b[1] * x + b[5] * y + b[9] * z + b[13]
+    const height = skull < 0 ? t[1] * x + t[5] * y + t[9] * z + t[13] : base
+      + samples[index + 3] * (l[1] * x + l[5] * y + l[9] * z + l[13] - base)
+      + samples[index + 4] * (c[1] * x + c[5] * y + c[9] * z + c[13] - base)
+      + skull * (h[1] * x + h[5] * y + h[9] * z + h[13] - base)
+    min = Math.min(min, height)
+  }
+  return min
+}
+
 export function createChinchillaRig(model: THREE.Group): {
   apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend?: number,
     wheelRadius?: number, jump?: ChinchillaJump): void
@@ -642,9 +695,12 @@ export function createChinchillaRig(model: THREE.Group): {
   const torso = new THREE.Group()
   torso.name = 'Chinchilla posture'
   model.add(torso)
-  const spine = bone(torso, 'Torso bone', new THREE.Vector3())
-  const head = bone(spine, 'Neck bone', neck)
-  const tailPivot = bone(spine, 'Tail bone', tailBase)
+  const spine = bone(torso, 'Torso bone', pelvis)
+  const lumbar = bone(spine, 'Lumbar spine', waist.clone().sub(pelvis))
+  const chest = bone(lumbar, 'Thoracic spine', ribCage.clone().sub(waist))
+  const neckRest = neck.clone().sub(ribCage)
+  const head = bone(chest, 'Neck bone', neckRest)
+  const tailPivot = bone(spine, 'Tail bone', tailBase.clone().sub(pelvis))
   const jawOrigin = new THREE.Vector3(0, 0.090, 0.243)
   const jaw = new THREE.Group()
   jaw.name = 'Short jaw hinge'
@@ -704,7 +760,7 @@ export function createChinchillaRig(model: THREE.Group): {
   }
 
   model.updateWorldMatrix(true, true)
-  const skeleton = new THREE.Skeleton([spine, head, tailPivot])
+  const skeleton = new THREE.Skeleton([spine, head, tailPivot, lumbar, chest])
   shellSkin.bind(skeleton, shellSkin.matrixWorld)
   furSkin.bind(skeleton, furSkin.matrixWorld)
   const disposeSkin = () => {
@@ -717,10 +773,16 @@ export function createChinchillaRig(model: THREE.Group): {
   const target = frame()
   const start = frame()
   const current = frame()
+  const pelvisMatrix = new THREE.Matrix4()
+  const lumbarMatrix = new THREE.Matrix4()
+  const chestMatrix = new THREE.Matrix4()
   const headMatrix = new THREE.Matrix4()
   const tailMatrix = new THREE.Matrix4()
+  const inverseWaist = new THREE.Matrix4().makeTranslation(-waist.x, -waist.y, -waist.z)
+  const inverseChest = new THREE.Matrix4().makeTranslation(-ribCage.x, -ribCage.y, -ribCage.z)
   const inverseNeck = new THREE.Matrix4().makeTranslation(-neck.x, -neck.y, -neck.z)
   const inverseTail = new THREE.Matrix4().makeTranslation(-tailBase.x, -tailBase.y, -tailBase.z)
+  const chestRotation = new THREE.Quaternion()
   const footShapes = new THREE.Matrix4()
   const footOrigin = new THREE.Vector3()
   const armRoot = new THREE.Vector3()
@@ -730,11 +792,11 @@ export function createChinchillaRig(model: THREE.Group): {
   let activePose: ChinchillaPose | undefined
   let startingPose: ChinchillaPose | undefined
 
-  function updateLeg(leg: Leg, wanted: PawPose, posture: THREE.Matrix4, wheelRadius?: number) {
+  function updateLeg(leg: Leg, wanted: PawPose, posture: THREE.Matrix4, orientation: THREE.Quaternion, wheelRadius?: number) {
     const group = leg.group
     footOrigin.copy(leg.origin).applyMatrix4(posture)
     group.position.copy(leg.origin).lerp(footOrigin, wanted.follow).add(wanted.offset)
-    group.quaternion.identity().slerp(torso.quaternion, wanted.follow)
+    group.quaternion.identity().slerp(orientation, wanted.follow)
     const onWheel = wheelRadius !== undefined && wheelRadius > 0
     const slope = onWheel ? Math.asin(clamp(group.position.z / wheelRadius, -0.78, 0.78)) : 0
     group.rotateX(wanted.pitch - slope)
@@ -824,7 +886,10 @@ export function createChinchillaRig(model: THREE.Group): {
     torso.position.copy(hip).multiply(torso.scale).applyQuaternion(torso.quaternion).negate().add(hip)
     torso.position.y += current.height + (onWheel ? 0.018 : 0)
     torso.position.z += current.forward
-    head.position.copy(neck).add(current.headOffset)
+    lumbar.rotation.x = onWheel ? 0 : current.lumbar
+    chest.rotation.x = onWheel ? 0 : current.thoracic
+    const articulated = lumbar.rotation.x !== 0 || chest.rotation.x !== 0
+    head.position.copy(neckRest).add(current.headOffset)
     if (onWheel) {
       head.position.y += 0.006
       head.position.z -= 0.018
@@ -833,25 +898,40 @@ export function createChinchillaRig(model: THREE.Group): {
     tailPivot.rotation.set(current.tail.x + (onWheel ? 0.42 : 0),
       current.tail.y + (onWheel ? 0.58 : 0), current.tail.z - (onWheel ? 0.20 : 0))
     torso.updateMatrix()
+    lumbar.updateMatrix()
+    chest.updateMatrix()
     head.updateMatrix()
     tailPivot.updateMatrix()
 
-    headMatrix.multiplyMatrices(torso.matrix, head.matrix).multiply(inverseNeck)
-    tailMatrix.multiplyMatrices(torso.matrix, tailPivot.matrix).multiply(inverseTail)
+    pelvisMatrix.multiplyMatrices(torso.matrix, spine.matrix)
+    lumbarMatrix.multiplyMatrices(pelvisMatrix, lumbar.matrix)
+    chestMatrix.multiplyMatrices(lumbarMatrix, chest.matrix)
+    headMatrix.multiplyMatrices(chestMatrix, head.matrix).multiply(inverseNeck)
+    tailMatrix.multiplyMatrices(pelvisMatrix, tailPivot.matrix).multiply(inverseTail)
+    lumbarMatrix.multiply(inverseWaist)
+    chestMatrix.multiply(inverseChest)
     const seat = onWheel ? 0 : current.seat
     shellSkin.morphTargetInfluences![0] = seat
     furSkin.morphTargetInfluences![0] = seat
-    let bottom = minimumY(seat > 0 ? samples.seated : samples.rest, torso.matrix, headMatrix, tailMatrix,
-      onWheel ? wheelRadius : undefined)
-    if (seat > 0) bottom = Math.min(bottom, rumpMinimumY(samples.rump, torso.matrix, seat))
+    let bottom = articulated
+      ? curvedMinimumY(samples.curved, torso.matrix, lumbarMatrix, chestMatrix, headMatrix, tailMatrix)
+      : minimumY(seat > 0 ? samples.seated : samples.rest, torso.matrix, headMatrix, tailMatrix,
+        onWheel ? wheelRadius : undefined)
+    if (seat > 0 || articulated) bottom = Math.min(bottom, rumpMinimumY(samples.rump, torso.matrix, seat))
     const correction = Math.max(0, lerp(0.006, 0.0008, seat) - bottom)
     if (correction !== 0) {
       torso.position.y += correction
       torso.updateMatrix()
+      chestMatrix.elements[13] += correction
       headMatrix.elements[13] += correction
     }
 
-    for (let index = 0; index < legs.length; index++) updateLeg(legs[index], current.paws[index], torso.matrix, wheelRadius)
+    chestRotation.copy(torso.quaternion).multiply(lumbar.quaternion).multiply(chest.quaternion)
+    for (let index = 0; index < legs.length; index++) {
+      const front = index < 2 && articulated
+      updateLeg(legs[index], current.paws[index], front ? chestMatrix : torso.matrix,
+        front ? chestRotation : torso.quaternion, wheelRadius)
+    }
     settleWhiskers(headMatrix, onWheel ? wheelRadius : undefined)
     for (let index = 0; index < earPivots.length; index++) {
       const side = index === 0 ? -1 : 1

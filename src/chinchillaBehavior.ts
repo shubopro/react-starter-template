@@ -106,8 +106,6 @@ export function createChinchillaBehavior(
     middle: { x: shelves.middle.x - 0.03, y: shelves.middle.y, z: shelves.middle.z + 0.065, yaw: 0.53 },
     upper: { x: shelves.upper.x + 0.047, y: shelves.upper.y, z: shelves.upper.z + 0.05, yaw: 0.32 },
   }
-  const stretchEntry = { ...perches.middle, yaw: 0.32 }
-  const stretchPerch = { ...stretchEntry, z: shelves.middle.z }
   const foodPerch = { x: floor.x + 0.137, y: floor.y, z: floor.z + 0.195, yaw: Math.PI / 2 }
   const drinkPerch = { x: floor.x - 0.30, y: floor.y, z: floor.z + 0.282, yaw: -Math.PI / 2 + 0.115 }
   const frame: ChinchillaBehaviorFrame = {
@@ -215,6 +213,10 @@ export function createChinchillaBehavior(
     const top = high ? otherEdge : middleEdge
     const up = location === (high ? 'middle' : 'lower')
     const takeoff = up ? low : top
+    if (location === 'middle' && Math.abs(wrap(frame.yaw - takeoff.yaw)) > Math.PI / 2) {
+      // Reverse the grounded viewing turn before lining up with the board edge.
+      stage(perches.middle, 'crouch', 0.36)
+    }
     if (Math.hypot(frame.x - takeoff.x, frame.z - takeoff.z) > 1e-6 || Math.abs(wrap(frame.yaw - takeoff.yaw)) > 1e-6) {
       stage(takeoff, 'crouch', 0.32)
     }
@@ -320,12 +322,9 @@ export function createChinchillaBehavior(
       const place = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
       jump((t) => ({ ...place, y: place.y + 4 * rise * t * (1 - t) }), 0, 0.44)
     } else if (pose === 'stretch') {
-      // Turn with room for the tail, then back up so the extended forepaws land on wood.
-      if (Math.abs(wrap(frame.yaw - stretchEntry.yaw)) > Math.PI / 2) stage(perches.middle)
-      stage(stretchEntry, 'crouch', 0.28)
-      stage(stretchPerch, 'crouch', 0.32)
+      if (frame.pose !== 'sit') hold('sit', 0.34)
       hold('stretch', 2.4)
-      stage(stretchEntry, 'crouch', 0.30)
+      hold('sit', 0.32)
     } else {
       const duration = pose === 'sleep' ? 12 + random() * 7 : pose === 'sit' || pose === 'ground' ? 5
         : pose === 'groom' ? 2.9 : pose === 'crouch' || pose === 'stand' ? 2.4 : 1.65
@@ -347,10 +346,8 @@ export function createChinchillaBehavior(
   function update(delta: number): ChinchillaBehaviorFrame {
     let remaining = Number.isFinite(delta) ? Math.max(0, Math.min(delta, 0.12)) : 0
     if (nextRequest && active?.step.interruptible) {
-      const leavingStretch = active.step.pose === 'stretch'
       active = undefined
       steps = []
-      if (leavingStretch) stage(stretchEntry, 'crouch', 0.30)
     }
     for (let count = 0; count < 12; count++) {
       if (!active) {
