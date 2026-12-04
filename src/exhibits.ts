@@ -7,6 +7,7 @@ export interface Exhibit {
 	title: string;
 	category: string;
 	description: string;
+	detailViews?: "cup";
 }
 
 export const exhibits: readonly Exhibit[] = [
@@ -49,6 +50,13 @@ export const exhibits: readonly Exhibit[] = [
 		id: "blue-flower-cup", room: "gallery", name: "Blue Flower Cup", title: "蓝花陶杯",
 		category: "自作展区 · 当前作品",
 		description: "米白釉外壁有凸起的钴蓝花瓣和手绘粉花。杯内是青绿色釉，杯底留有蓝色手写落款。",
+		detailViews: "cup",
+	},
+	{
+		id: "scaled-chain-cup", room: "gallery", name: "Layered Chain-Foot Cup", title: "彩鳞链足杯",
+		category: "自作展区 · 当前作品",
+		description: "四排错落的彩色釉片围住杯身，杯脚绕着一圈蓝色链环。杯内是带细点的米色釉，杯底留有一圈灰褐色印痕。",
+		detailViews: "cup",
 	},
 	{
 		id: "petal-dish", room: "gallery", name: "Petal Dish", title: "花瓣碟",

@@ -451,7 +451,7 @@ function gallery(
   compact(cabinet, keep)
   keep.add(cabinet)
 
-  // The forward plinth supports three individually offset clear acrylic risers.
+  // Each small ceramic sits on its own clear acrylic riser.
   const smallPlinth = group(decor, -1.42 - galleryTilePitch, 0, 2.88)
   smallPlinth.name = 'small-pottery-plinth'
   keep.add(smallPlinth)
@@ -471,6 +471,10 @@ function gallery(
       offset: 0.66, scale: 0.27, yaw: 0.45,
     },
     { id: 'petal-dish', x: -0.08, z: 0.35, width: 0.58, depth: 0.51, height: 0.145, offset: 0.08 },
+    {
+      id: 'scaled-chain-cup', x: 0.49, z: 0.44, width: 0.43, depth: 0.40, height: 0.19,
+      offset: 0.66, scale: 0.27, yaw: 0.31,
+    },
   ]) {
     const riser = group(smallPlinth, x, plinthTop, z)
     const block = box(riser, 0, height / 2, 0, width, height, depth, acrylic, 0.012, false)

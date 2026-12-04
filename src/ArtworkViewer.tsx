@@ -25,7 +25,7 @@ const orbitKeys: Record<string, [horizontal: number, vertical: number]> = {
 
 export default function ArtworkViewer({ item }: { item: Exhibit }) {
 	const isArtwork = item.room === 'gallery';
-	const isFlowerCup = item.id === 'blue-flower-cup';
+	const hasCupViews = item.detailViews === 'cup';
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const controlsRef = useRef<ArtworkControls | null>(null);
 	const explicitMotionChoice = useRef(false);
@@ -59,7 +59,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		const touch = window.matchMedia('(pointer: coarse)').matches;
 		renderer.setPixelRatio(Math.min(window.devicePixelRatio, touch ? 1.5 : 2));
 		renderer.toneMapping = THREE.ACESFilmicToneMapping;
-		renderer.toneMappingExposure = isFlowerCup ? 1.02 : 1.09;
+		renderer.toneMappingExposure = hasCupViews ? 1.02 : 1.09;
 		const canvas = renderer.domElement;
 		canvas.tabIndex = 0;
 		canvas.setAttribute('role', 'img');
@@ -87,7 +87,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			generator.dispose();
 		}
 
-		if (isFlowerCup) {
+		if (hasCupViews) {
 			lightCup();
 			scene.add(new THREE.HemisphereLight(0xfff7ed, 0xa99d8b, 0.55));
 			const key = new THREE.DirectionalLight(0xfff1de, 1.56);
@@ -107,7 +107,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		}
 
 		const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, diameter / 100, diameter * 10);
-		if (isFlowerCup) camera.position.set(0.13, 0.23, 1);
+		if (hasCupViews) camera.position.set(0.13, 0.23, 1);
 		else camera.position.set(0.62, isArtwork ? 0.54 : 0.79, 1.24);
 		camera.position.setLength(diameter * 2.5);
 		const controls = new OrbitControls(camera, canvas);
@@ -238,7 +238,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 
 		function restoreContext() {
 			contextLost = false;
-			if (isFlowerCup) lightCup();
+			if (hasCupViews) lightCup();
 			syncStudioMotion();
 			canvas.style.visibility = '';
 			setAvailable(true);
@@ -295,7 +295,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			renderer.forceContextLoss();
 			canvas.remove();
 		};
-	}, [isArtwork, isFlowerCup, item.id, item.title]);
+	}, [isArtwork, hasCupViews, item.id, item.title]);
 
 	useEffect(() => {
 		controlsRef.current?.setPlaying(playing);
@@ -309,7 +309,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 				{!available && <p className="artwork-fallback" role="status">此浏览器暂时无法显示 3D 模型。</p>}
 			</div>
 			{available && (
-				<div className={`artwork-controls${isFlowerCup ? ' cup-angles' : ''}`} role="group" aria-label={`${viewName}视角控制`}>
+				<div className={`artwork-controls${hasCupViews ? ' cup-angles' : ''}`} role="group" aria-label={`${viewName}视角控制`}>
 					<button type="button" title={playLabel} aria-label={playLabel} onClick={() => {
 						explicitMotionChoice.current = true;
 						setPlaying((current) => !current);
@@ -317,7 +317,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 					<button type="button" title={`缩小${viewName}`} aria-label={`缩小${viewName}`} onClick={() => controlsRef.current?.changeView('out')}>−</button>
 					<button type="button" title={`放大${viewName}`} aria-label={`放大${viewName}`} onClick={() => controlsRef.current?.changeView('in')}>+</button>
 					<button type="button" title={`重置${viewName}视角`} aria-label={`重置${viewName}视角`} onClick={() => controlsRef.current?.changeView('reset')}>⟲</button>
-					{isFlowerCup && (
+					{hasCupViews && (
 						<>
 							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('inside')}>杯内</button>
 							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('base')}>杯底</button>

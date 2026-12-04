@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { createCupBody } from './blueFlowerCup/cupBody.js'
 import { createCupDecoration } from './blueFlowerCup/cupDecoration.js'
+import { createScaledCupBody } from './scaledCupBody'
+import { createScaledCupTiles } from './scaledCupTiles'
 
 type Meridian = [radius: number, height: number][]
 type ShapePoint = (angle: number, radius: number, height: number) => THREE.Vector3
@@ -380,6 +382,13 @@ function blueFlowerCup() {
   return cup
 }
 
+function scaledChainCup() {
+  const cup = new THREE.Group()
+  cup.name = 'Shubo · Layered Chain-Foot Cup'
+  cup.add(createScaledCupBody(), createScaledCupTiles())
+  return cup
+}
+
 function petalDish() {
   return smallCeramic([
     [0, 0], [0.098, 0], [0.127, 0.02], [0.17, 0.043], [0.216, 0.073], [0.239, 0.104],
@@ -451,6 +460,7 @@ export function createGalleryArtwork(id: string): THREE.Object3D | null {
     case 'copper-cup': return copperCup()
     case 'seed-pod': return seedPod()
     case 'blue-flower-cup': return blueFlowerCup()
+    case 'scaled-chain-cup': return scaledChainCup()
     case 'petal-dish': return petalDish()
     case 'collection-amber': return amberStone()
     case 'collection-shell': return spiralShell()
