@@ -316,12 +316,142 @@ function blueStudy() {
   return vessel
 }
 
+function smallCeramic(
+  profile: Meridian, colors: string[], seed: number, folds = 0.045,
+) {
+  const material = glaze({
+    colors, flecks: ['#ede0c2', '#735441'], seed, roughness: 0.43,
+    paint(ctx, width, height) {
+      wave(ctx, width, height * 0.18, 12, '#f5e4c97f', 5, 0.55)
+      wave(ctx, width, height * 0.76, 9, '#634a3a33', 9, seed)
+    },
+  })
+  return handFormed(profile, material, (angle, radius, y) => {
+    const uneven = 1 + folds * Math.cos(angle * 5 + y * 4)
+    return new THREE.Vector3(
+      Math.sin(angle) * radius * uneven + 0.075 * y * y,
+      Math.max(0, y + radius * 0.038 * Math.sin(angle * 3 + seed)),
+      Math.cos(angle) * radius * uneven * 0.92,
+    )
+  }).object
+}
+
+function reedBottle() {
+  return smallCeramic([
+    [0, 0], [0.11, 0], [0.14, 0.034], [0.168, 0.13], [0.16, 0.27], [0.12, 0.36],
+    [0.071, 0.45], [0.06, 0.55], [0.073, 0.607], [0.046, 0.61], [0.041, 0.52],
+    [0.045, 0.45], [0.092, 0.35], [0.139, 0.26], [0.14, 0.13], [0.11, 0.07], [0, 0.06],
+  ], ['#76614a', '#7b8a61', '#a7ad7b', '#dad3a9'], 53)
+}
+
+function copperCup() {
+  const body = smallCeramic([
+    [0, 0], [0.13, 0], [0.17, 0.04], [0.194, 0.14], [0.208, 0.24], [0.22, 0.356],
+    [0.224, 0.382], [0.198, 0.389], [0.193, 0.36], [0.18, 0.25], [0.166, 0.15], [0.12, 0.08], [0, 0.066],
+  ], ['#574035', '#6c3e37', '#a4503a', '#c87854', '#d79065'], 23)
+  const handleLine = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.19, 0.29, 0),
+    new THREE.Vector3(0.30, 0.33, 0),
+    new THREE.Vector3(0.36, 0.22, 0),
+    new THREE.Vector3(0.296, 0.12, 0),
+    new THREE.Vector3(0.18, 0.125, 0),
+  ])
+  const handle = artworkMesh(new THREE.TubeGeometry(handleLine, 22, 0.030, 9, false),
+    new THREE.MeshStandardMaterial({ color: 0xad654c, roughness: 0.42 }))
+  const cup = new THREE.Group()
+  cup.add(body, handle)
+  return cup
+}
+
+function seedPod() {
+  return smallCeramic([
+    [0, 0], [0.102, 0], [0.151, 0.045], [0.195, 0.13], [0.177, 0.24], [0.119, 0.36],
+    [0.095, 0.424], [0.085, 0.443], [0.061, 0.438], [0.066, 0.39], [0.09, 0.30],
+    [0.143, 0.22], [0.157, 0.14], [0.106, 0.07], [0, 0.055],
+  ], ['#5c493b', '#79523e', '#a5754d', '#c8a36b', '#ddb980'], 63, 0.20)
+}
+
+function mistTeacup() {
+  return smallCeramic([
+    [0, 0], [0.113, 0], [0.137, 0.034], [0.165, 0.058], [0.196, 0.13], [0.202, 0.24],
+    [0.199, 0.306], [0.178, 0.315], [0.169, 0.295], [0.178, 0.24], [0.169, 0.14], [0.12, 0.085], [0, 0.076],
+  ], ['#5f7477', '#8e9e9a', '#b7c2b1', '#dce0c8', '#ede6d2'], 12)
+}
+
+function petalDish() {
+  return smallCeramic([
+    [0, 0], [0.098, 0], [0.127, 0.02], [0.17, 0.043], [0.216, 0.073], [0.239, 0.104],
+    [0.229, 0.127], [0.206, 0.122], [0.193, 0.101], [0.161, 0.079], [0.108, 0.063], [0, 0.061],
+  ], ['#8e5d53', '#b87970', '#d7a29a', '#e3bdb0', '#d39c91'], 46, 0.10)
+}
+
+function amberStone() {
+  const geometry = new THREE.DodecahedronGeometry(0.34)
+  const positions = geometry.getAttribute('position')
+  for (let index = 0; index < positions.count; index++) {
+    const x = positions.getX(index)
+    const y = positions.getY(index)
+    const z = positions.getZ(index)
+    positions.setXYZ(index, x * 0.91 + 0.26 * y, Math.max(0, 0.19 + 0.80 * y - 0.16 * z), z * 0.7)
+  }
+  geometry.computeVertexNormals()
+  const specimen = artworkMesh(geometry, new THREE.MeshStandardMaterial({
+    color: 0xc9822d, emissive: 0x452019, emissiveIntensity: 0.13, roughness: 0.29, flatShading: true,
+  }))
+  specimen.rotation.y = 0.32
+  return specimen
+}
+
+function spiralShell() {
+  const segments = 72
+  const sides = 18
+  const trajectory = new THREE.CatmullRomCurve3(Array.from({ length: 45 }, (_, index) => {
+    const t = index / 44
+    const angle = 0.8 + t * tau * 1.64
+    const radius = 0.047 + t ** 1.25 * 0.22
+    return new THREE.Vector3(radius * Math.cos(angle), radius * Math.sin(angle), 0.034 * (1 - t))
+  }))
+  const geometry = new THREE.TubeGeometry(trajectory, segments, 1, sides, false)
+  const positions = geometry.getAttribute('position')
+  const vertex = new THREE.Vector3()
+  const colors: number[] = []
+  const shellLight = new THREE.Color(0xf3d8ad)
+  const shellDark = new THREE.Color(0xb47b5d)
+  const shellColor = new THREE.Color()
+  for (let section = 0; section <= segments; section++) {
+    const t = section / segments
+    const center = trajectory.getPointAt(t)
+    const ribs = 1 + Math.sin(t * tau * (11 + t * 9)) * 0.11
+    const radius = (0.021 + 0.119 * t ** 1.28) * ribs
+    for (let side = 0; side <= sides; side++) {
+      const index = section * (sides + 1) + side
+      vertex.fromBufferAttribute(positions, index).sub(center).multiplyScalar(radius).add(center)
+      positions.setXYZ(index, vertex.x, vertex.y * 0.87, vertex.z * 0.76)
+      const band = 0.30 + 0.26 * Math.sin(t * 61 + Math.cos(side / sides * tau) * 3) + t * 0.12
+      shellColor.copy(shellLight).lerp(shellDark, band)
+      colors.push(shellColor.r, shellColor.g, shellColor.b)
+    }
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingBox()
+  geometry.translate(0, -(geometry.boundingBox?.min.y ?? 0), 0)
+  return artworkMesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.63, side: THREE.DoubleSide }))
+}
+
 export function createGalleryArtwork(id: string): THREE.Object3D | null {
   switch (id) {
     case 'tide-vessel': return tideVessel()
     case 'folded-form': return foldedForm()
     case 'ash-bowl': return ashBowl()
     case 'blue-study': return blueStudy()
+    case 'reed-bottle': return reedBottle()
+    case 'copper-cup': return copperCup()
+    case 'seed-pod': return seedPod()
+    case 'mist-teacup': return mistTeacup()
+    case 'petal-dish': return petalDish()
+    case 'collection-amber': return amberStone()
+    case 'collection-shell': return spiralShell()
     default: return null
   }
 }

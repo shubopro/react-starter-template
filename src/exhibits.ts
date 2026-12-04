@@ -12,47 +12,82 @@ export interface Exhibit {
 export const exhibits: readonly Exhibit[] = [
 	{
 		id: "tide-vessel", room: "gallery", name: "Tide Vessel", title: "潮汐瓶",
-		category: "当前作品",
+		category: "自作展区 · 当前作品",
 		description: "起伏的青绿釉面上绕着几道浅色水纹，细窄的瓶口微微偏向一侧。",
 	},
 	{
 		id: "folded-form", room: "gallery", name: "Folded Form", title: "折叠形体",
-		category: "当前作品",
+		category: "自作展区 · 当前作品",
 		description: "五道褶脊从赤陶底部向上扭转，琥珀色釉聚在折痕里。从上方看，瓶口像一朵折起的花。",
 	},
 	{
 		id: "ash-bowl", room: "gallery", name: "Ash Bowl", title: "灰釉碗",
-		category: "往期作品",
+		category: "自作展区 · 往期作品",
 		description: "浅灰釉碗有一道起伏的手塑碗沿。一条金色细纹跨过碗口，沿着内外两侧延伸。",
 	},
 	{
 		id: "blue-study", room: "gallery", name: "Blue Study", title: "蓝釉习作",
-		category: "往期作品",
+		category: "自作展区 · 往期作品",
 		description: "钴蓝色瓶身围出一个可以看穿的圆孔，小瓶口偏在上方。转到侧面，可以看到环壁的厚度。",
 	},
 	{
-		id: "wheel", room: "studio", name: "Pottery Wheel", title: "拉坯机",
+		id: "reed-bottle", room: "gallery", name: "Reed Bottle", title: "芦苇瓶",
+		category: "自作展区 · 示例",
+		description: "细长的青釉瓶立在上层搁板，瓶身的纹路取自池边的芦苇。",
+	},
+	{
+		id: "copper-cup", room: "gallery", name: "Copper Cup", title: "铜釉杯",
+		category: "自作展区 · 示例",
+		description: "铜色釉面随杯身的弧线转折，杯口和杯足保留了更深的色调。",
+	},
+	{
+		id: "seed-pod", room: "gallery", name: "Seed Pod", title: "种荚小器",
+		category: "自作展区 · 小件示例",
+		description: "这件小器皿放在最高的透明托架上，轮廓取自种荚。",
+	},
+	{
+		id: "mist-teacup", room: "gallery", name: "Mist Teacup", title: "雾釉茶杯",
+		category: "自作展区 · 小件示例",
+		description: "一只带小把手的茶杯，浅釉和较深的杯足让口沿与底部各有层次。",
+	},
+	{
+		id: "petal-dish", room: "gallery", name: "Petal Dish", title: "花瓣碟",
+		category: "自作展区 · 小件示例",
+		description: "浅碟的边沿像一圈花瓣，放在最低的透明托架上，可以从上方看清形状。",
+	},
+	{
+		id: "collection-amber", room: "gallery", name: "Amber Stone", title: "琥珀矿石",
+		category: "收藏展区 · 示例",
+		description: "放在展厅右后角展示柜里的收藏示例。暖色矿石的切面在不同角度下会反光。",
+	},
+	{
+		id: "collection-shell", room: "gallery", name: "Spiral Shell", title: "螺壳",
+		category: "收藏展区 · 示例",
+		description: "放在展厅右后角展示柜里的收藏示例。螺壳外侧的凸纹沿着开口向里收拢。",
+	},
+	{
+		id: "wheel", room: "studio", name: "Brent CXC Pottery Wheel", title: "拉坯机",
 		category: "成型",
-		description: "先把泥团在转盘上定中心，再用手指打开泥团，慢慢提起坯壁。转盘上放着一只正在成型的小器皿。",
+		description: "黑色 Brent CXC 拉坯机配有银色转盘和脚踏，旁边放着薄荷绿 YETI 桶。几块拉坯板靠在带拱门的隔墙边。",
 	},
 	{
-		id: "kiln", room: "studio", name: "Kiln", title: "窑炉",
+		id: "kiln", room: "studio", name: "Skutt Kiln", title: "窑炉",
 		category: "烧制",
-		description: "干燥的泥坯在这里完成素烧，上釉后再进行釉烧。开窑之前，需要等窑内逐渐冷却。",
+		description: "工作室左侧的 Skutt 电窑配有红色控制盒和 KilnMaster 触屏。",
 	},
 	{
-		id: "workbench", room: "studio", name: "Worktable", title: "工作台",
-		category: "准备",
-		description: "揉泥、擀泥片、修坯和试釉都可以在这张桌上完成。桌面留给还需要继续加工的坯体和工具。",
+		id: "workbench", room: "studio", name: "Herman Miller Sit-to-Stand Desk", title: "升降电脑桌",
+		category: "个人工作区",
+		description: "曲面屏前摆着粉色键盘和鼠标，键盘上有立体键帽。粉色机箱里有圆形 NZXT 屏和紫色发光线束，桌前是银灰色 Aeron Size B。",
 	},
 	{
-		id: "tools", room: "studio", name: "Tool Rack", title: "工具架",
+		id: "tools", room: "studio", name: "Clay Tools", title: "陶艺工具",
 		category: "工具",
-		description: "修坯刀、木刮板、画笔和海绵各有位置。工具集中在手边，处理泥坯时随时能取用。",
+		description: "修坯刀、刮板和画笔收在中央岛台上，处理泥坯时随手可取。",
 	},
 	{
 		id: "sketchbook", room: "studio", name: "Sketchbook", title: "随身速写本",
 		category: "个人物件",
-		description: "记录器物轮廓、釉色搭配和工作室里随手想到的点子。这本速写本是第一版工作室里的个人物件占位。",
+		description: "摆在黑框橡木岛台上的速写本，用来记录器物轮廓和釉色搭配。",
 	},
 ];

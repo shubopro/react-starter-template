@@ -1,8 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createDiorama } from './dioramaModels';
 import { disposeScene } from './disposeScene';
+import { configureViewGestures } from './viewGestures';
+import { createMinnieModel } from './minnieModel';
+import { createMinnieBehavior } from './minnieBehavior';
+import { minnieFoodBowlId, minnieFoodLevels, minnieWaterBowlId, minnieWaterLevels, watchMinnieBowl } from './minnieMeal';
 import type { Exhibit } from './exhibits';
 
 interface DioramaProps {
@@ -29,6 +33,9 @@ function makeHighlight(material: THREE.Material) {
 export default function Diorama({ items, onSelect, onAvailabilityChange }: DioramaProps) {
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const requestDrawRef = useRef<() => void>(null);
+	const interactRef = useRef<(id: string) => void>(null);
+	const [foodLevel, setBowlLevel] = useState(0);
+	const [waterLevel, setWaterReadout] = useState(0);
 	const keyboardTargetRef = useRef<string | null>(null);
 	const callbacks = useRef({ onSelect, onAvailabilityChange });
 
@@ -60,9 +67,17 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		canvas.setAttribute('aria-hidden', 'true');
 		surface.append(canvas);
 
-		const { root, landmarks, cutawayWalls } = createDiorama();
+		const { root, landmarks, floor, cutawayWalls, floorCenterZ, animatePond, animateStudio, setFoodLevel, setWaterLevel } = createDiorama();
+		const minnie = createMinnieModel();
+		const behavior = createMinnieBehavior(minnie, (kind) => {
+			const bowl = kind === 'food' ? meal : drinkingWater;
+			bowl.consume();
+		});
+		landmarks.minnie = { object: minnie.root, anchor: new THREE.Vector3() };
+		minnie.root.traverse((object) => { object.castShadow = false; });
+		const pickTargets = [root, minnie.root];
 		const scene = new THREE.Scene();
-		scene.add(root, new THREE.HemisphereLight(0xfff8ee, 0xd4ae9a, 1.7));
+		scene.add(root, minnie.root, new THREE.HemisphereLight(0xfff8ee, 0xd4ae9a, 1.7));
 		root.updateMatrixWorld(true);
 
 		const sunlight = new THREE.DirectionalLight(0xffecd6, 2.35);
@@ -85,6 +100,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		const contactCanvas = document.createElement('canvas');
 		contactCanvas.width = contactCanvas.height = 64;
 		const contactContext = contactCanvas.getContext('2d');
+		let minnieShadow: THREE.Mesh | undefined;
 		if (contactContext) {
 			const gradient = contactContext.createRadialGradient(32, 32, 5, 32, 32, 32);
 			gradient.addColorStop(0, 'rgba(77, 54, 29, 0.46)');
@@ -99,15 +115,21 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }),
 			);
 			contactShadow.rotation.x = -Math.PI / 2;
-			contactShadow.position.y = new THREE.Box3().setFromObject(root).min.y - 0.035;
-			scene.add(contactShadow);
+			contactShadow.position.set(0, new THREE.Box3().setFromObject(root).min.y - 0.035, floorCenterZ);
+			minnieShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.72), contactShadow.material);
+			minnieShadow.rotation.x = -Math.PI / 2;
+			minnieShadow.position.y = 0.041;
+			scene.add(contactShadow, minnieShadow);
 		}
 
 		const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 90);
 		const controls = new OrbitControls(camera, canvas);
-		controls.target.set(0, 1.65, 0);
-		camera.position.copy(controls.target).add(cameraOffset);
-		controls.enablePan = false;
+		const disposeGestures = configureViewGestures(canvas, controls);
+		const initialTarget = new THREE.Vector3(0, 1.65, floorCenterZ);
+		controls.target.copy(initialTarget);
+		controls.cursor.copy(initialTarget);
+		controls.maxTargetRadius = 8;
+		camera.position.copy(initialTarget).add(cameraOffset);
 		controls.minPolarAngle = 0.35;
 		controls.maxPolarAngle = 1.19;
 		controls.minZoom = 0.75;
@@ -125,11 +147,24 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		const highlightedMaterials = new Map<THREE.Mesh, MeshMaterial>();
 		let highlightedId: string | null = null;
 		let pointerPosition: { x: number; y: number } | null = null;
+		let pointerMoved = false;
+		let floorDwell: { x: number; y: number; touchId?: number } | undefined;
+		let floorDwellTimer: number | undefined;
+		const dwellRadius = 3;
+		let pickNeeded = false;
+		let hovered: string | null = null;
 		let tap: { id: number; x: number; y: number } | null = null;
+		let lastFloorTap: { type: string; x: number; y: number; at: number } | null = null;
 		let frame = 0;
 		let width = 0;
 		let height = 0;
 		let contextLost = false;
+		let animationTimer: number | undefined;
+		let lastPondFrame = 0;
+		let lastStudioFrame = 0;
+		let keepMinnieActiveUntil = 0;
+		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const pondStart = performance.now();
 
 		function requestDraw() {
 			if (!frame && !contextLost && width && height) frame = requestAnimationFrame(draw);
@@ -139,10 +174,12 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			const nextWidth = surface.clientWidth;
 			const nextHeight = surface.clientHeight;
 			if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
+			cancelDwell();
+			pointerMoved = false;
 			width = nextWidth;
 			height = nextHeight;
 			const aspect = width / height;
-			const frameHeight = Math.max(10.15, 17.95 / aspect);
+			const frameHeight = Math.max(10.72, 18.1 / aspect);
 			camera.left = -frameHeight * aspect / 2;
 			camera.right = -camera.left;
 			camera.top = frameHeight / 2;
@@ -152,6 +189,91 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			requestDraw();
 		}
 
+		function syncAnimation() {
+			const active = !document.hidden && !contextLost
+				&& (!reduceMotion.matches || performance.now() < keepMinnieActiveUntil);
+			if (active && animationTimer === undefined) {
+				animationTimer = window.setInterval(requestDraw, 40);
+			} else if (!active && animationTimer !== undefined) {
+				window.clearInterval(animationTimer);
+				animationTimer = undefined;
+			}
+		}
+
+		function motionPreferenceChanged() {
+			if (reduceMotion.matches) behavior.update(performance.now(), false);
+			syncAnimation();
+			requestDraw();
+		}
+
+		function cameraChanged() {
+			if (!tap) lastFloorTap = null;
+			cancelDwell();
+			pointerMoved = false;
+			pickNeeded = true;
+			requestDraw();
+		}
+
+		function visibilityChanged() {
+			cancelDwell();
+			pointerMoved = false;
+			syncAnimation();
+		}
+
+		function wakeMinnie(now: number) {
+			keepMinnieActiveUntil = now + 30_000;
+			syncAnimation();
+		}
+
+		function inviteFloor(point: THREE.Vector3) {
+			const now = performance.now();
+			if (behavior.invite(point.x, point.z, now)) {
+				wakeMinnie(now);
+				requestDraw();
+			}
+		}
+
+		function cancelDwell() {
+			window.clearTimeout(floorDwellTimer);
+			floorDwellTimer = undefined;
+			floorDwell = undefined;
+		}
+
+		function startDwell(candidate: NonNullable<typeof floorDwell>) {
+			if (floorDwell && floorDwell.touchId === candidate.touchId
+				&& Math.hypot(candidate.x - floorDwell.x, candidate.y - floorDwell.y) <= dwellRadius) return;
+			cancelDwell();
+			floorDwell = candidate;
+			floorDwellTimer = window.setTimeout(() => {
+				floorDwellTimer = undefined;
+				if (document.hidden || contextLost || document.elementFromPoint(candidate.x, candidate.y) !== canvas) return;
+				if (candidate.touchId !== undefined) {
+					if (activePointers.size !== 1 || tap?.id !== candidate.touchId) return;
+					tap = null;
+					lastFloorTap = null;
+				} else if (activePointers.size) return;
+				const hit = findExhibit(candidate.x, candidate.y);
+				if (hit?.floor) inviteFloor(hit.floor);
+			}, 2000);
+		}
+
+		function tapFloor(point: THREE.Vector3, event: PointerEvent) {
+			const { pointerType: type, clientX: x, clientY: y } = event;
+			const now = performance.now();
+			const touch = type === 'touch';
+			const previous = lastFloorTap;
+			const doubleTap = previous?.type === type && now - previous.at <= (touch ? 470 : 420)
+				&& Math.hypot(x - previous.x, y - previous.y) <= (touch ? 25 : 16);
+			if (doubleTap) {
+				lastFloorTap = null;
+				behavior.summon(point.x, point.z, now);
+				wakeMinnie(now);
+				return;
+			}
+			lastFloorTap = type === 'mouse' || touch ? { type, x, y, at: now } : null;
+			if (!behavior.queueMealWalk(point.x, point.z)) inviteFloor(point);
+		}
+
 		function updateCutaway() {
 			direction.subVectors(camera.position, controls.target);
 			direction.y = 0;
@@ -159,7 +281,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			const walls = [
 				[cutawayWalls.back, direction.z > -0.27],
 				[cutawayWalls.left, direction.x > -0.74],
-				[cutawayWalls.right, direction.x < 0.74],
+				[cutawayWalls.right, direction.x < 0.32],
 			] as const;
 			for (const [wall, visible] of walls) {
 				if (!wall || wall.visible === visible) continue;
@@ -175,14 +297,16 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return null;
 			camera.updateMatrixWorld();
 			raycaster.setFromCamera(point, camera);
-			for (const intersection of raycaster.intersectObject(root, true)) {
+			for (const intersection of raycaster.intersectObjects(pickTargets, true)) {
 				let id: string | null = null;
+				let ground = false;
 				let object: THREE.Object3D | null = intersection.object;
 				while (object?.visible) {
 					id ??= landmarkIds.get(object) ?? null;
+					ground ||= object === floor;
 					object = object.parent;
 				}
-				if (!object) return id;
+				if (!object) return { id, floor: ground && intersection.point.y > 0 ? intersection.point : null };
 			}
 			return null;
 		}
@@ -217,65 +341,125 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			camera.updateMatrixWorld();
 			const location = new THREE.Box3().setFromObject(target).getCenter(direction).project(camera);
 			if (visible && Math.abs(location.x) < 0.97 && Math.abs(location.y) < 0.97) return;
-			camera.position.copy(controls.target).add(cameraOffset);
+			controls.target.copy(initialTarget);
+			camera.position.copy(initialTarget).add(cameraOffset);
 			camera.zoom = 1;
 			camera.updateProjectionMatrix();
 			controls.update();
 			updateCutaway();
 		}
 
-		function draw() {
+		function draw(time: number) {
 			frame = 0;
 			updateCutaway();
+			if (!document.hidden) {
+				const ambient = !reduceMotion.matches;
+				if (ambient || time < keepMinnieActiveUntil) {
+					const moving = behavior.update(time, ambient);
+					if (!ambient && !moving) keepMinnieActiveUntil = 0;
+				}
+				minnie.root.updateMatrixWorld(true);
+				if (minnieShadow) {
+					minnieShadow.position.x = minnie.root.position.x;
+					minnieShadow.position.z = minnie.root.position.z;
+				}
+				if (ambient && (cutawayWalls.back.visible || cutawayWalls.right.visible) && time - lastPondFrame >= 95) {
+					animatePond((time - pondStart) / 1000);
+					lastPondFrame = time;
+				}
+				if (ambient && time - lastStudioFrame >= 75) {
+					animateStudio(time / 1000);
+					lastStudioFrame = time;
+				}
+			}
+			syncAnimation();
+
 			const dragging = activePointers.size > 0;
 			const keyboardTarget = keyboardTargetRef.current;
 			if (!dragging && keyboardTarget && keyboardTarget !== highlightedId) revealKeyboardTarget(keyboardTarget);
-			const hovered = pointerPosition && !dragging ? findExhibit(pointerPosition.x, pointerPosition.y) : null;
+			if (dragging || !pointerPosition) {
+				hovered = null;
+			} else if (pickNeeded || hovered === 'minnie') {
+				const hit = findExhibit(pointerPosition.x, pointerPosition.y);
+				hovered = hit?.id ?? null;
+				if (pointerMoved) {
+					if (hit?.floor) startDwell(pointerPosition);
+					else cancelDwell();
+				}
+			}
+			pointerMoved = false;
+			pickNeeded = false;
 			highlightExhibit(dragging ? null : keyboardTarget ?? hovered);
 			canvas.style.cursor = dragging ? 'grabbing' : hovered ? 'pointer' : 'grab';
 			renderer.render(scene, camera);
 		}
 
 		function pointerDown(event: PointerEvent) {
-			if (event.pointerType !== 'touch' && event.button !== 0 && event.button !== 1) return;
+			if (event.pointerType !== 'touch' && (event.button < 0 || event.button > 2)) return;
+			cancelDwell();
+			pointerMoved = false;
 			activePointers.add(event.pointerId);
 			pointerPosition = null;
 			keyboardTargetRef.current = null;
-			tap = event.button === 0 && activePointers.size === 1 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+			const isTap = event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey && activePointers.size === 1;
+			tap = isTap ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+			if (!isTap) lastFloorTap = null;
+			if (isTap && event.pointerType === 'touch' && findExhibit(event.clientX, event.clientY)?.floor) {
+				startDwell({ x: event.clientX, y: event.clientY, touchId: event.pointerId });
+			}
 			requestDraw();
 		}
 
 		function pointerMove(event: PointerEvent) {
-			if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 6) tap = null;
+			if (floorDwell && (floorDwell.touchId === event.pointerId || event.pointerType === 'mouse')
+				&& Math.hypot(event.clientX - floorDwell.x, event.clientY - floorDwell.y) > dwellRadius) cancelDwell();
+			if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 6) {
+				tap = null;
+				lastFloorTap = null;
+			}
 			if (event.pointerType !== 'mouse') return;
 			keyboardTargetRef.current = null;
 			pointerPosition = { x: event.clientX, y: event.clientY };
+			pointerMoved = !activePointers.size && !event.buttons;
+			pickNeeded = true;
 			requestDraw();
 		}
 
 		function pointerCancel(event: PointerEvent) {
+			if (floorDwell?.touchId === event.pointerId) cancelDwell();
 			activePointers.delete(event.pointerId);
+			if (event.type === 'pointercancel' || (event.type === 'lostpointercapture' && tap?.id === event.pointerId)) lastFloorTap = null;
 			if (tap?.id === event.pointerId) tap = null;
 			requestDraw();
 		}
 
 		function pointerUp(event: PointerEvent) {
-			if (tap?.id === event.pointerId) {
+			if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 6) {
 				updateCutaway();
-				const id = findExhibit(event.clientX, event.clientY);
-				if (id) callbacks.current.onSelect(id);
-			}
+				const hit = findExhibit(event.clientX, event.clientY);
+				if (hit?.floor) tapFloor(hit.floor, event);
+				else {
+					lastFloorTap = null;
+					if (hit?.id) selectTarget(hit.id);
+				}
+			} else lastFloorTap = null;
 			if (event.pointerType === 'mouse') pointerPosition = { x: event.clientX, y: event.clientY };
+			pickNeeded = true;
 			pointerCancel(event);
 		}
 
-		function pointerLeave() {
+		function pointerLeave(event: PointerEvent) {
+			cancelDwell();
+			pointerMoved = false;
 			pointerPosition = null;
+			if (event.pointerType === 'mouse') lastFloorTap = null;
 			requestDraw();
 		}
 
 		function loseContext() {
+			cancelDwell();
 			contextLost = true;
+			syncAnimation();
 			cancelAnimationFrame(frame);
 			frame = 0;
 			callbacks.current.onAvailabilityChange(false);
@@ -288,8 +472,42 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			requestDraw();
 		}
 
+		const meal = watchMinnieBowl("food", (level) => {
+			setFoodLevel(level);
+			setBowlLevel(level);
+			behavior.setBowlLevel('food', level);
+			requestDraw();
+		});
+
+		const drinkingWater = watchMinnieBowl("water", (level) => {
+			setWaterLevel(level);
+			setWaterReadout(level);
+			behavior.setBowlLevel('water', level);
+			requestDraw();
+		});
+
+		function selectTarget(id: string) {
+			cancelDwell();
+			pointerMoved = false;
+			lastFloorTap = null;
+			if (id === minnieFoodBowlId || id === minnieWaterBowlId) {
+				const kind = id === minnieFoodBowlId ? 'food' : 'water';
+				const bowl = kind === 'food' ? meal : drinkingWater;
+				const now = performance.now();
+				if (bowl.add() && behavior.offerMeal(kind, now)) wakeMinnie(now);
+			} else if (id === 'minnie') {
+				const now = performance.now();
+				behavior.react('pet', now);
+				wakeMinnie(now);
+				requestDraw();
+			} else {
+				callbacks.current.onSelect(id);
+			}
+		}
+
 		requestDrawRef.current = requestDraw;
-		controls.addEventListener('change', requestDraw);
+		interactRef.current = selectTarget;
+		controls.addEventListener('change', cameraChanged);
 		canvas.addEventListener('pointerdown', pointerDown, true);
 		canvas.addEventListener('pointermove', pointerMove, true);
 		canvas.addEventListener('pointerup', pointerUp, true);
@@ -298,14 +516,26 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		canvas.addEventListener('pointerleave', pointerLeave);
 		canvas.addEventListener('webglcontextlost', loseContext);
 		canvas.addEventListener('webglcontextrestored', restoreContext);
+		reduceMotion.addEventListener('change', motionPreferenceChanged);
+		document.addEventListener('visibilitychange', visibilityChanged);
+		window.addEventListener('blur', visibilityChanged);
 		const observer = new ResizeObserver(resize);
 		observer.observe(surface);
 		resize();
 		callbacks.current.onAvailabilityChange(true);
 		return () => {
 			requestDrawRef.current = null;
+			interactRef.current = null;
+			meal.dispose();
+			drinkingWater.dispose();
 			observer.disconnect();
+			reduceMotion.removeEventListener('change', motionPreferenceChanged);
+			document.removeEventListener('visibilitychange', visibilityChanged);
+			window.removeEventListener('blur', visibilityChanged);
+			cancelDwell();
+			window.clearInterval(animationTimer);
 			cancelAnimationFrame(frame);
+			disposeGestures();
 			controls.dispose();
 			canvas.removeEventListener('pointerdown', pointerDown, true);
 			canvas.removeEventListener('pointermove', pointerMove, true);
@@ -332,6 +562,32 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 	return (
 		<div className="diorama">
 			<div className="diorama-surface" ref={surfaceRef} aria-hidden="true" />
+			<button
+				className="diorama-keyboard-target"
+				type="button"
+				aria-label="摸摸 Minnie"
+				onFocus={() => focusExhibit("minnie")}
+				onBlur={() => focusExhibit(null)}
+				onClick={() => interactRef.current?.("minnie")}
+			/>
+			<button
+				className="diorama-keyboard-target"
+				type="button"
+				aria-label="给 Minnie 的饭盆添食"
+				aria-description={minnieFoodLevels[foodLevel]}
+				onFocus={() => focusExhibit(minnieFoodBowlId)}
+				onBlur={() => focusExhibit(null)}
+				onClick={() => interactRef.current?.(minnieFoodBowlId)}
+			/>
+			<button
+				className="diorama-keyboard-target"
+				type="button"
+				aria-label="给 Minnie 的水碗添水"
+				aria-description={minnieWaterLevels[waterLevel]}
+				onFocus={() => focusExhibit(minnieWaterBowlId)}
+				onBlur={() => focusExhibit(null)}
+				onClick={() => interactRef.current?.(minnieWaterBowlId)}
+			/>
 			{items.map((item) => (
 				<button
 					className="diorama-keyboard-target"

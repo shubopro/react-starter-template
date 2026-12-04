@@ -27,12 +27,12 @@ function App() {
 		}
 	}, [item]);
 
-	const artwork = item?.room === "gallery";
+	const hasModel = item?.room === "gallery" || item?.id === "workbench";
 
 	return (
 		<div className="site">
 			<header className="site-header">
-				<h1 lang="en">Shuobo Zhao</h1>
+				<h1 lang="en">Shubo's Wonderland</h1>
 			</header>
 
 			<main className="stage" aria-label="陶艺工作室与展厅" data-viewer-unavailable={available === false}>
@@ -44,7 +44,7 @@ function App() {
 
 			<dialog
 				ref={dialogRef}
-				className={artwork ? "space-dialog artwork-dialog" : "space-dialog"}
+				className={hasModel ? "space-dialog artwork-dialog" : "space-dialog"}
 				aria-labelledby="dialog-title"
 				onCancel={(event) => { event.preventDefault(); setItem(null); }}
 				onClick={(event) => { if (event.target === event.currentTarget) setItem(null); }}
@@ -56,10 +56,10 @@ function App() {
 								<path d="m6 6 12 12M18 6 6 18" />
 							</svg>
 						</button>
-						<div className={artwork ? "artwork-layout" : "object-details"}>
-							{artwork && (
-								<div className="artwork-media" role="region" aria-label="作品 3D 鉴赏">
-									<Suspense fallback={<p className="artwork-loading" role="status">正在呈现作品…</p>}>
+						<div className={hasModel ? "artwork-layout" : "object-details"}>
+							{hasModel && (
+								<div className="artwork-media" role="region" aria-label={`${item.title}的 3D 细节`}>
+									<Suspense fallback={<p className="artwork-loading" role="status">正在加载 3D 模型…</p>}>
 										<ArtworkViewer key={item.id} item={item} />
 									</Suspense>
 								</div>

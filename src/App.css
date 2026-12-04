@@ -5,29 +5,31 @@
 }
 
 .site {
-	display: grid;
-	grid-template-rows: auto 1fr;
 	min-height: 100svh;
 	background: radial-gradient(ellipse at 50% 45%, #fffdf6 5%, #f5f0e4 60%, #ede7d8 100%);
 }
 
 .site-header {
-	position: relative;
-	z-index: 2;
-	padding: clamp(25px, 5vh, 56px) 14px 0;
+	position: fixed;
+	z-index: 10;
+	inset-inline: 0;
+	top: max(env(safe-area-inset-top), clamp(19px, 4.5svh, 52px));
+	padding-inline: 12px;
 	text-align: center;
+	background: transparent;
 	pointer-events: none;
 }
 
 .site-header h1 {
 	margin: 0;
-	color: #263f34;
+	color: var(--forest);
 	font: 400 clamp(26px, 4vw, 45px)/1.15 var(--serif);
 	letter-spacing: -.045em;
 }
 
 .stage {
 	position: relative;
+	height: 100svh;
 	min-height: 240px;
 }
 
@@ -180,13 +182,12 @@
 	.detail-subtitle { margin-bottom: 10px; }
 }
 
-@media (max-width: 610px) and (orientation: portrait) {
-	.site-header h1 { transform: translateY(max(0px, calc(42svh - 28vw - 31px))); }
+@media (max-height: 530px) {
+	.site-header { top: max(env(safe-area-inset-top), 12px); }
+	.site-header h1 { font-size: 25px; }
 }
 
 @media (min-width: 611px) and (max-height: 530px) {
-	.site-header { padding-top: 13px; }
-	.site-header h1 { font-size: 26px; }
 	.artwork-layout, .artwork-media { min-height: max(270px, calc(100svh - 38px)); }
 	.artwork-layout .details { padding-block: 25px; }
 }

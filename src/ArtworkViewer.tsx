@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { disposeScene } from './disposeScene';
+import { configureViewGestures } from './viewGestures';
 import type { Exhibit } from './exhibits';
 import { createGalleryArtwork } from './galleryArtwork';
+import { createStudioSetup } from './studioSetup';
 
 type ArtworkAction = 'in' | 'out' | 'reset';
 
@@ -21,20 +23,26 @@ const orbitKeys: Record<string, [horizontal: number, vertical: number]> = {
 };
 
 export default function ArtworkViewer({ item }: { item: Exhibit }) {
+	const isArtwork = item.room === 'gallery';
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const controlsRef = useRef<ArtworkControls | null>(null);
 	const explicitMotionChoice = useRef(false);
-	const [playing, setPlaying] = useState(() => !window.matchMedia(motionPreference).matches);
+	const [playing, setPlaying] = useState(() => isArtwork && !window.matchMedia(motionPreference).matches);
 	const [available, setAvailable] = useState(true);
 
 	useEffect(() => {
 		const surface = surfaceRef.current;
 		if (!surface) return;
 
-		const artwork = createGalleryArtwork(item.id);
+		const artwork = isArtwork ? createGalleryArtwork(item.id) : new THREE.Group();
 		if (!artwork) {
 			setAvailable(false);
 			return;
+		}
+		const studioSetup = isArtwork ? null : createStudioSetup();
+		if (studioSetup) {
+			artwork.scale.x = -1;
+			artwork.add(studioSetup);
 		}
 
 		let renderer: THREE.WebGLRenderer;
@@ -72,14 +80,14 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		scene.add(key, rim);
 
 		const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, diameter / 100, diameter * 10);
-		camera.position.set(0.62, 0.54, 1.24).setLength(diameter * 2.5);
+		camera.position.set(0.62, isArtwork ? 0.54 : 0.79, 1.24).setLength(diameter * 2.5);
 		const controls = new OrbitControls(camera, canvas);
 		controls.cursorStyle = 'grab';
-		controls.enablePan = false;
+		controls.maxTargetRadius = diameter * 0.95;
 		controls.minPolarAngle = 0.06;
 		controls.maxPolarAngle = Math.PI - 0.06;
 		controls.minZoom = 0.72;
-		controls.maxZoom = 3.8;
+		controls.maxZoom = isArtwork ? 3.8 : 5.2;
 		controls.rotateSpeed = 0.7;
 		controls.zoomSpeed = 0.9;
 		controls.autoRotateSpeed = 1.4;
@@ -90,11 +98,14 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		let width = 0;
 		let height = 0;
 		let resumeTimer: number | undefined;
+		let studioTimer: number | undefined;
 		let phase = 0;
 		let lastMotionTime = 0;
+		let lastStudioFrame = 0;
 		let interacting = false;
 		let contextLost = false;
 		let motionEnabled = false;
+		const preference = window.matchMedia(motionPreference);
 
 		function requestDraw() {
 			if (!frame && !contextLost && width && height) frame = requestAnimationFrame(draw);
@@ -106,11 +117,25 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			const delta = moving && lastMotionTime ? Math.min((time - lastMotionTime) / 1000, 0.05) : 0;
 			lastMotionTime = moving ? time : 0;
 			phase += delta;
-			floating.position.y = Math.sin(phase * 1.65) * diameter * 0.033;
+			if (isArtwork) floating.position.y = Math.sin(phase * 1.65) * diameter * 0.033;
 			controls.autoRotate = moving;
 			controls.update(delta);
+			if (studioSetup && studioTimer !== undefined && time - lastStudioFrame >= 75) {
+				studioSetup.updateLighting(time / 1000);
+				lastStudioFrame = time;
+			}
 			renderer.render(scene, camera);
 			if (moving) requestDraw();
+		}
+
+		function syncStudioMotion() {
+			const active = studioSetup && !preference.matches && !document.hidden && !contextLost;
+			if (active && studioTimer === undefined) {
+				studioTimer = window.setInterval(requestDraw, 80);
+			} else if (!active && studioTimer !== undefined) {
+				window.clearInterval(studioTimer);
+				studioTimer = undefined;
+			}
 		}
 
 		function resize() {
@@ -171,6 +196,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 
 		function loseContext() {
 			contextLost = true;
+			syncStudioMotion();
 			cancelAnimationFrame(frame);
 			frame = 0;
 			canvas.style.visibility = 'hidden';
@@ -179,13 +205,15 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 
 		function restoreContext() {
 			contextLost = false;
+			syncStudioMotion();
 			canvas.style.visibility = '';
 			setAvailable(true);
 			requestDraw();
 		}
 
 		function honorMotionPreference(event: MediaQueryListEvent) {
-			if (event.matches || !explicitMotionChoice.current) setPlaying(!event.matches);
+			if (event.matches || (isArtwork && !explicitMotionChoice.current)) setPlaying(!event.matches);
+			syncStudioMotion();
 		}
 
 		controlsRef.current = {
@@ -199,55 +227,61 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			},
 			changeView,
 		};
+		const disposeGestures = configureViewGestures(canvas, controls, holdMotion, releaseMotion);
 		controls.addEventListener('start', holdMotion);
 		controls.addEventListener('end', releaseMotion);
 		controls.addEventListener('change', requestDraw);
 		canvas.addEventListener('keydown', orbitWithKeys);
 		canvas.addEventListener('webglcontextlost', loseContext);
 		canvas.addEventListener('webglcontextrestored', restoreContext);
-		const preference = window.matchMedia(motionPreference);
 		preference.addEventListener('change', honorMotionPreference);
+		document.addEventListener('visibilitychange', syncStudioMotion);
 		const observer = new ResizeObserver(resize);
 		observer.observe(surface);
 		resize();
+		syncStudioMotion();
 		setAvailable(true);
 
 		return () => {
 			controlsRef.current = null;
 			observer.disconnect();
 			preference.removeEventListener('change', honorMotionPreference);
+			document.removeEventListener('visibilitychange', syncStudioMotion);
 			cancelAnimationFrame(frame);
 			window.clearTimeout(resumeTimer);
+			window.clearInterval(studioTimer);
 			canvas.removeEventListener('keydown', orbitWithKeys);
 			canvas.removeEventListener('webglcontextlost', loseContext);
 			canvas.removeEventListener('webglcontextrestored', restoreContext);
+			disposeGestures();
 			controls.dispose();
 			disposeScene(scene);
 			renderer.dispose();
 			renderer.forceContextLoss();
 			canvas.remove();
 		};
-	}, [item.id, item.title]);
+	}, [isArtwork, item.id, item.title]);
 
 	useEffect(() => {
 		controlsRef.current?.setPlaying(playing);
 	}, [item.id, item.title, playing]);
 
 	const playLabel = playing ? '暂停自动旋转' : '继续自动旋转';
+	const viewName = isArtwork ? '作品' : '模型';
 	return (
 		<div className="artwork-viewer">
 			<div className="artwork-surface" ref={surfaceRef}>
-				{!available && <p className="artwork-fallback" role="status">此浏览器暂时无法显示作品的 3D 模型。</p>}
+				{!available && <p className="artwork-fallback" role="status">此浏览器暂时无法显示 3D 模型。</p>}
 			</div>
 			{available && (
-				<div className="artwork-controls" role="group" aria-label="作品视角控制">
+				<div className="artwork-controls" role="group" aria-label={`${viewName}视角控制`}>
 					<button type="button" title={playLabel} aria-label={playLabel} onClick={() => {
 						explicitMotionChoice.current = true;
 						setPlaying((current) => !current);
 					}}>{playing ? 'Ⅱ' : '▶'}</button>
-					<button type="button" title="缩小作品" aria-label="缩小作品" onClick={() => controlsRef.current?.changeView('out')}>−</button>
-					<button type="button" title="放大作品" aria-label="放大作品" onClick={() => controlsRef.current?.changeView('in')}>+</button>
-					<button type="button" title="重置作品视角" aria-label="重置作品视角" onClick={() => controlsRef.current?.changeView('reset')}>⟲</button>
+					<button type="button" title={`缩小${viewName}`} aria-label={`缩小${viewName}`} onClick={() => controlsRef.current?.changeView('out')}>−</button>
+					<button type="button" title={`放大${viewName}`} aria-label={`放大${viewName}`} onClick={() => controlsRef.current?.changeView('in')}>+</button>
+					<button type="button" title={`重置${viewName}视角`} aria-label={`重置${viewName}视角`} onClick={() => controlsRef.current?.changeView('reset')}>⟲</button>
 				</div>
 			)}
 		</div>
