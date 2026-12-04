@@ -3,7 +3,7 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 type Point = { x: number; y: number };
 type Pair = [Point, Point];
-type Pan = { start: Point; previous?: Point };
+type SingleFinger = { start: Point; previous?: Point };
 type TwoFingers = {
 	start: Pair;
 	previous: Pair;
@@ -54,13 +54,14 @@ export function configureViewGestures(
 	controls: OrbitControls,
 	onPinchStart?: () => void,
 	onPinchEnd?: () => void,
+	dragAction: "pan" | "rotate" = "pan",
 ) {
-	controls.mouseButtons.LEFT = MOUSE.PAN;
+	controls.mouseButtons.LEFT = dragAction === "rotate" ? MOUSE.ROTATE : MOUSE.PAN;
 	controls.mouseButtons.RIGHT = MOUSE.ROTATE;
 
 	const contacts = new Map<number, Point>();
 	const finePointer = window.matchMedia("(any-pointer: fine)");
-	let pan: Pan | undefined;
+	let single: SingleFinger | undefined;
 	let pair: TwoFingers | undefined;
 	let frame = 0;
 	let trackpadPinch = false;
@@ -80,7 +81,7 @@ export function configureViewGestures(
 		cancelAnimationFrame(frame);
 		frame = 0;
 		const [first, second] = contacts.values();
-		pan = contacts.size === 1 ? { start: first } : undefined;
+		single = contacts.size === 1 ? { start: first } : undefined;
 		pair = contacts.size === 2 ? { start: [first, second], previous: [first, second], mode: "pending", driver: 0 } : undefined;
 	}
 
@@ -88,15 +89,25 @@ export function configureViewGestures(
 		if (!frame) frame = requestAnimationFrame(updateTouch);
 	}
 
+	function rotateDrag(from: Point, to: Point) {
+		if (!controls.enableRotate || !canvas.clientHeight) return;
+		const radiansPerPixel = 2 * Math.PI * controls.rotateSpeed / canvas.clientHeight;
+		if (to.x !== from.x) controls.rotateLeft((to.x - from.x) * radiansPerPixel);
+		if (to.y !== from.y) controls.rotateUp((to.y - from.y) * radiansPerPixel);
+	}
+
 	function updateTouch(now: number) {
 		frame = 0;
 		if (!controls.enabled) return;
 		const [first, second] = contacts.values();
-		if (pan && controls.enablePan) {
-			if (!pan.previous && distance(first, pan.start) <= dragSlop) return;
-			const from = pan.previous ?? pan.start;
-			controls.pan((first.x - from.x) * controls.panSpeed, (first.y - from.y) * controls.panSpeed);
-			pan.previous = first;
+		if (single) {
+			if (!single.previous && distance(first, single.start) <= dragSlop) return;
+			const from = single.previous ?? single.start;
+			if (dragAction === "rotate") rotateDrag(from, first);
+			else if (controls.enablePan) {
+				controls.pan((first.x - from.x) * controls.panSpeed, (first.y - from.y) * controls.panSpeed);
+			}
+			single.previous = first;
 		} else if (pair) {
 			const next: Pair = [first, second];
 			if (pair.mode === "pending" && classifyPair(pair, next, now)) {
@@ -107,12 +118,8 @@ export function configureViewGestures(
 				const from = distance(...pair.previous);
 				const to = distance(...next);
 				if (from > 0 && to > 0 && from !== to) controls.dollyOut((to / from) ** controls.zoomSpeed);
-			} else if (pair.mode === "rotate" && controls.enableRotate && canvas.clientHeight) {
-				const from = pair.previous[pair.driver];
-				const finger = next[pair.driver];
-				const radiansPerPixel = 2 * Math.PI * controls.rotateSpeed / canvas.clientHeight;
-				if (finger.x !== from.x) controls.rotateLeft((finger.x - from.x) * radiansPerPixel);
-				if (finger.y !== from.y) controls.rotateUp((finger.y - from.y) * radiansPerPixel);
+			} else if (pair.mode === "rotate") {
+				rotateDrag(pair.previous[pair.driver], next[pair.driver]);
 			}
 			if (pair.mode !== "pending") pair.previous = next;
 		}

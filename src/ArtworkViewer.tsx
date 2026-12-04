@@ -70,10 +70,8 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		const sphere = bounds.getBoundingSphere(new THREE.Sphere());
 		const diameter = Math.max(0.2, sphere.radius * 2);
 		artwork.position.sub(sphere.center);
-		const floating = new THREE.Group();
-		floating.add(artwork);
 		const scene = new THREE.Scene();
-		scene.add(floating);
+		scene.add(artwork);
 		let cupEnvironment: THREE.WebGLRenderTarget | undefined;
 
 		function lightCup() {
@@ -112,6 +110,10 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		camera.position.setLength(diameter * 2.5);
 		const controls = new OrbitControls(camera, canvas);
 		controls.cursorStyle = 'grab';
+		if (isArtwork) {
+			controls.enablePan = false;
+			controls.zoomToCursor = false;
+		}
 		controls.maxTargetRadius = diameter * 0.95;
 		controls.minPolarAngle = 0.06;
 		controls.maxPolarAngle = Math.PI - 0.06;
@@ -128,7 +130,6 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		let height = 0;
 		let resumeTimer: number | undefined;
 		let studioTimer: number | undefined;
-		let phase = 0;
 		let lastMotionTime = 0;
 		let lastStudioFrame = 0;
 		let interacting = false;
@@ -145,8 +146,6 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			const moving = motionEnabled && !interacting && resumeTimer === undefined;
 			const delta = moving && lastMotionTime ? Math.min((time - lastMotionTime) / 1000, 0.05) : 0;
 			lastMotionTime = moving ? time : 0;
-			phase += delta;
-			if (isArtwork) floating.position.y = Math.sin(phase * 1.65) * diameter * 0.033;
 			controls.autoRotate = moving;
 			controls.update(delta);
 			if (studioSetup && studioTimer !== undefined && time - lastStudioFrame >= 75) {
@@ -201,7 +200,6 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		function changeView(action: ArtworkAction) {
 			holdMotion();
 			if (action === 'reset' || action === 'inside' || action === 'base') {
-				phase = 0;
 				controls.reset();
 				if (action !== 'reset') {
 					camera.position.set(0.10, action === 'inside' ? 1 : -1, 0.20).setLength(diameter * 2.5);
@@ -261,7 +259,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 			},
 			changeView,
 		};
-		const disposeGestures = configureViewGestures(canvas, controls, holdMotion, releaseMotion);
+		const disposeGestures = configureViewGestures(canvas, controls, holdMotion, releaseMotion, isArtwork ? 'rotate' : 'pan');
 		controls.addEventListener('start', holdMotion);
 		controls.addEventListener('end', releaseMotion);
 		controls.addEventListener('change', requestDraw);

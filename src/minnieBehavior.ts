@@ -45,8 +45,8 @@ const sleepHeading = Math.PI / 2;
 const obstacles: [minX: number, maxX: number, minZ: number, maxZ: number][] = [
 	[-0.17, 0.20, -3.33, doorway.minZ], // Divider behind the arch.
 	[-0.17, 0.20, doorway.maxZ, 1.356], // Divider in front of the arch.
-	[-2.43, -0.91, -2.52, -0.54], // Pottery wheel and pedal.
-	[-1.68, -0.88, -0.93, -0.12], // Bucket seat in front of the wheel.
+	[-2.27, -0.75, -2.52, -0.54], // Pottery wheel and pedal.
+	[-1.52, -0.72, -0.93, -0.12], // Bucket seat in front of the wheel.
 	[-6.89, -5.51, -1.65, -0.14], // Kiln.
 	[-0.41, -0.13, -3.04, -1.05], // Bats resting against the partition.
 	[-5.10, -2.62, -0.10, 1.40], // Center island.

@@ -594,7 +594,7 @@ function makeWheel(
   keep: Set<THREE.Object3D>,
   back: THREE.Group,
 ) {
-  const wheel = register('wheel', decor, 1.66, -1.65, 1.23)
+  const wheel = register('wheel', decor, 1.50, -1.65, 1.23)
   // The operator faces the rear window, with the pedal and seat on the room side.
   wheel.rotation.y = -0.13
   const black = surface(0x222425, 0.5, 0.13)
