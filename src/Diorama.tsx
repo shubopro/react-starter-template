@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createDiorama } from './dioramaModels';
+import type { ChinchillaBoard, ChinchillaTarget } from './chinchillaHabitat';
 import { disposeScene } from './disposeScene';
 import { configureViewGestures } from './viewGestures';
 import { createMinnieModel } from './minnieModel';
@@ -67,7 +68,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		canvas.setAttribute('aria-hidden', 'true');
 		surface.append(canvas);
 
-		const { root, landmarks, floor, cutawayWalls, floorCenterZ, animatePond, animateStudio, setFoodLevel, setWaterLevel } = createDiorama();
+		const { root, landmarks, floor, cutawayWalls, floorCenterZ, animatePond, animateStudio, chinchilla, setFoodLevel, setWaterLevel } = createDiorama();
 		const minnie = createMinnieModel();
 		const behavior = createMinnieBehavior(minnie, (kind) => {
 			const bowl = kind === 'food' ? meal : drinkingWater;
@@ -148,11 +149,12 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		let highlightedId: string | null = null;
 		let pointerPosition: { x: number; y: number } | null = null;
 		let pointerMoved = false;
-		let floorDwell: { x: number; y: number; touchId?: number } | undefined;
+		let floorDwell: { x: number; y: number; touchId?: number; board?: ChinchillaBoard } | undefined;
 		let floorDwellTimer: number | undefined;
 		const dwellRadius = 3;
 		let pickNeeded = false;
 		let hovered: string | null = null;
+		let hoveringChinchilla = false;
 		let tap: { id: number; x: number; y: number } | null = null;
 		let lastFloorTap: { type: string; x: number; y: number; at: number } | null = null;
 		let touchSelection: { id: string; x: number; y: number; at: number } | null = null;
@@ -163,8 +165,11 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		let animationTimer: number | undefined;
 		let lastPondFrame = 0;
 		let lastStudioFrame = 0;
+		let lastChinchillaFrame = 0;
+		let keepChinchillaActiveUntil = 0;
 		let keepMinnieActiveUntil = 0;
 		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		chinchilla.setReducedMotion(reduceMotion.matches);
 		const pondStart = performance.now();
 
 		function requestDraw() {
@@ -191,8 +196,9 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function syncAnimation() {
+			const now = performance.now();
 			const active = !document.hidden && !contextLost
-				&& (!reduceMotion.matches || performance.now() < keepMinnieActiveUntil);
+				&& (!reduceMotion.matches || now < Math.max(keepMinnieActiveUntil, keepChinchillaActiveUntil));
 			if (active && animationTimer === undefined) {
 				animationTimer = window.setInterval(requestDraw, 40);
 			} else if (!active && animationTimer !== undefined) {
@@ -202,6 +208,8 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function motionPreferenceChanged() {
+			lastChinchillaFrame = 0;
+			chinchilla.setReducedMotion(reduceMotion.matches);
 			if (reduceMotion.matches) behavior.update(performance.now(), false);
 			syncAnimation();
 			requestDraw();
@@ -216,6 +224,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function visibilityChanged() {
+			lastChinchillaFrame = 0;
 			cancelDwell();
 			pointerMoved = false;
 			syncAnimation();
@@ -224,6 +233,12 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		function wakeMinnie(now: number) {
 			keepMinnieActiveUntil = now + 30_000;
 			syncAnimation();
+		}
+
+		function wakeChinchilla() {
+			keepChinchillaActiveUntil = performance.now() + 7_000;
+			syncAnimation();
+			requestDraw();
 		}
 
 		function inviteFloor(point: THREE.Vector3) {
@@ -241,7 +256,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function startDwell(candidate: NonNullable<typeof floorDwell>) {
-			if (floorDwell && floorDwell.touchId === candidate.touchId
+			if (floorDwell && floorDwell.touchId === candidate.touchId && floorDwell.board === candidate.board
 				&& Math.hypot(candidate.x - floorDwell.x, candidate.y - floorDwell.y) <= dwellRadius) return;
 			cancelDwell();
 			floorDwell = candidate;
@@ -254,7 +269,10 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 					lastFloorTap = null;
 				} else if (activePointers.size) return;
 				const hit = findExhibit(candidate.x, candidate.y);
-				if (hit?.floor) inviteFloor(hit.floor);
+				if (candidate.board && hit?.cageTarget === candidate.board) {
+					chinchilla.approach(candidate.board, camera.position);
+					wakeChinchilla();
+				} else if (!candidate.board && hit?.floor) inviteFloor(hit.floor);
 			}, 2000);
 		}
 
@@ -291,7 +309,9 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			}
 		}
 
-		function findExhibit(clientX: number, clientY: number) {
+		function findExhibit(clientX: number, clientY: number): {
+			id: string | null; floor: THREE.Vector3 | null; cageTarget: ChinchillaTarget | null;
+		} | null {
 			const rect = canvas.getBoundingClientRect();
 			if (!rect.width || !rect.height) return null;
 			point.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2);
@@ -301,13 +321,18 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			for (const intersection of raycaster.intersectObjects(pickTargets, true)) {
 				let id: string | null = null;
 				let ground = false;
+				let insideCage = false;
 				let object: THREE.Object3D | null = intersection.object;
 				while (object?.visible) {
 					id ??= landmarkIds.get(object) ?? null;
 					ground ||= object === floor;
+					insideCage ||= object === chinchilla.cage;
 					object = object.parent;
 				}
-				if (!object) return { id, floor: ground && intersection.point.y > 0 ? intersection.point : null };
+				if (!object) return {
+					id, floor: ground && intersection.point.y > 0 ? intersection.point : null,
+					cageTarget: insideCage ? chinchilla.pick(raycaster) : null,
+				};
 			}
 			return null;
 		}
@@ -355,6 +380,11 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			updateCutaway();
 			if (!document.hidden) {
 				const ambient = !reduceMotion.matches;
+				if (ambient || time < keepChinchillaActiveUntil) {
+					const delta = lastChinchillaFrame ? Math.min(0.08, (time - lastChinchillaFrame) / 1000) : 0;
+					chinchilla.update(delta);
+					lastChinchillaFrame = time;
+				} else lastChinchillaFrame = 0;
 				if (ambient || time < keepMinnieActiveUntil) {
 					const moving = behavior.update(time, ambient);
 					if (!ambient && !moving) keepMinnieActiveUntil = 0;
@@ -380,18 +410,22 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			if (!dragging && keyboardTarget && keyboardTarget !== highlightedId) revealKeyboardTarget(keyboardTarget);
 			if (dragging || !pointerPosition) {
 				hovered = null;
+				hoveringChinchilla = false;
 			} else if (pickNeeded || hovered === 'minnie') {
 				const hit = findExhibit(pointerPosition.x, pointerPosition.y);
 				hovered = hit?.id ?? null;
+				hoveringChinchilla = !!hit?.cageTarget;
 				if (pointerMoved) {
 					if (hit?.floor) startDwell(pointerPosition);
-					else cancelDwell();
+					else if (hit?.cageTarget && hit.cageTarget !== 'chinchilla') {
+						startDwell({ ...pointerPosition, board: hit.cageTarget });
+					} else cancelDwell();
 				}
 			}
 			pointerMoved = false;
 			pickNeeded = false;
 			highlightExhibit(dragging ? null : keyboardTarget ?? hovered);
-			canvas.style.cursor = dragging ? 'grabbing' : hovered ? 'pointer' : 'grab';
+			canvas.style.cursor = dragging ? 'grabbing' : hovered || hoveringChinchilla ? 'pointer' : 'grab';
 			renderer.render(scene, camera);
 		}
 
@@ -406,8 +440,11 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			const isTap = event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey && activePointers.size === 1;
 			tap = isTap ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
 			if (!isTap) lastFloorTap = null;
-			if (isTap && event.pointerType === 'touch' && findExhibit(event.clientX, event.clientY)?.floor) {
-				startDwell({ x: event.clientX, y: event.clientY, touchId: event.pointerId });
+			if (isTap && event.pointerType === 'touch') {
+				const hit = findExhibit(event.clientX, event.clientY);
+				const start = { x: event.clientX, y: event.clientY, touchId: event.pointerId };
+				if (hit?.floor) startDwell(start);
+				else if (hit?.cageTarget && hit.cageTarget !== 'chinchilla') startDwell({ ...start, board: hit.cageTarget });
 			}
 			requestDraw();
 		}
@@ -441,7 +478,11 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				updateCutaway();
 				const hit = findExhibit(event.clientX, event.clientY);
 				if (hit?.floor) tapFloor(hit.floor, event);
-				else {
+				else if (hit?.cageTarget) {
+					lastFloorTap = null;
+					chinchilla.avoid(hit.cageTarget === 'chinchilla' ? undefined : hit.cageTarget);
+					wakeChinchilla();
+				} else {
 					lastFloorTap = null;
 					if (hit?.id && event.pointerType === 'touch') {
 						// Open the dialog on the tap's click so it cannot receive that same click.
@@ -473,6 +514,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 
 		function loseContext() {
 			cancelDwell();
+			lastChinchillaFrame = 0;
 			contextLost = true;
 			syncAnimation();
 			cancelAnimationFrame(frame);

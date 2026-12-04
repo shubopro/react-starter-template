@@ -1,0 +1,683 @@
+import * as THREE from 'three'
+import { ConvexHull } from 'three/addons/math/ConvexHull.js'
+
+export type ChinchillaPose = 'sit' | 'stand' | 'crouch' | 'side' | 'sleep' | 'hop' | 'run' | 'play'
+  | 'wipe' | 'stretch' | 'eat' | 'drink' | 'sniff' | 'groom'
+
+interface PawPose {
+  offset: THREE.Vector3
+  pitch: number
+  follow: number
+}
+
+interface PoseFrame {
+  pitch: number
+  roll: number
+  height: number
+  forward: number
+  verticalScale: number
+  flankContact: number
+  head: THREE.Vector3
+  headOffset: THREE.Vector3
+  tail: THREE.Vector3
+  ears: [number, number]
+  blink: number
+  chew: number
+  lick: number
+  pellet: number
+  paws: PawPose[]
+}
+
+const tau = Math.PI * 2
+const { clamp, lerp, smoothstep } = THREE.MathUtils
+const forwards = new THREE.Vector3(0, 0, 1)
+const hip = new THREE.Vector3(0, 0.080, -0.151)
+const neck = new THREE.Vector3(0, 0.152, 0.087)
+const tailBase = new THREE.Vector3(-0.018, 0.119, -0.230)
+
+function frame(): PoseFrame {
+  return {
+    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, flankContact: 0,
+    head: new THREE.Vector3(), headOffset: new THREE.Vector3(), tail: new THREE.Vector3(), ears: [0, 0],
+    blink: 0, chew: 0, lick: 0, pellet: 0,
+    paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, follow: 0 })),
+  }
+}
+
+function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: number) {
+  out.pitch = lerp(from.pitch, to.pitch, blend)
+  out.roll = lerp(from.roll, to.roll, blend)
+  out.height = lerp(from.height, to.height, blend)
+  out.forward = lerp(from.forward, to.forward, blend)
+  out.verticalScale = lerp(from.verticalScale, to.verticalScale, blend)
+  out.flankContact = lerp(from.flankContact, to.flankContact, blend)
+  out.head.lerpVectors(from.head, to.head, blend)
+  out.headOffset.lerpVectors(from.headOffset, to.headOffset, blend)
+  out.tail.lerpVectors(from.tail, to.tail, blend)
+  out.blink = lerp(from.blink, to.blink, blend)
+  out.chew = lerp(from.chew, to.chew, blend)
+  out.lick = lerp(from.lick, to.lick, blend)
+  out.pellet = lerp(from.pellet, to.pellet, blend)
+  for (let index = 0; index < 2; index++) out.ears[index] = lerp(from.ears[index], to.ears[index], blend)
+  for (let index = 0; index < out.paws.length; index++) {
+    out.paws[index].offset.lerpVectors(from.paws[index].offset, to.paws[index].offset, blend)
+    out.paws[index].pitch = lerp(from.paws[index].pitch, to.paws[index].pitch, blend)
+    out.paws[index].follow = lerp(from.paws[index].follow, to.paws[index].follow, blend)
+  }
+}
+
+function pulse(time: number, center: number, radius: number) {
+  return 1 - smoothstep(Math.abs(time - center), 0, radius)
+}
+
+function samplePose(out: PoseFrame, pose: ChinchillaPose, seconds: number, neutral: PoseFrame) {
+  interpolate(out, neutral, neutral, 0)
+  const time = Math.max(0, seconds)
+  out.blink = pulse(time % 4.15, 1.66, 0.105)
+  const twitch = time % 5.9
+  out.ears[0] = 0.14 * pulse(twitch, 2.09, 0.14) - 0.085 * pulse(twitch, 2.30, 0.13)
+  out.ears[1] = 0.11 * pulse(twitch, 4.32, 0.17)
+  const breathe = 0.5 - 0.5 * Math.cos(time * 3.4)
+  const [frontLeft, frontRight, rearLeft, rearRight] = out.paws
+
+  switch (pose) {
+    case 'sit':
+      break
+    case 'stand':
+      out.pitch = -0.86 + 0.019 * breathe
+      out.height = 0.022 + 0.005 * breathe
+      out.head.set(0.31, 0.065 * Math.sin(time * 2.9), 0.02)
+      out.tail.set(0.82, 0.09, -0.08)
+      frontLeft.follow = frontRight.follow = 1
+      frontLeft.offset.set(0.004, -0.023 + 0.010 * breathe, -0.029)
+      frontRight.offset.set(-0.004, -0.036 + 0.006 * breathe, -0.023)
+      frontLeft.pitch = -0.17
+      frontRight.pitch = -0.14
+      rearLeft.offset.z = rearRight.offset.z = -0.052
+      rearLeft.offset.x = -0.007
+      rearRight.offset.x = 0.007
+      break
+    case 'crouch':
+      out.pitch = 0.077 + 0.020 * breathe
+      out.verticalScale = 0.865 + 0.025 * breathe
+      out.head.set(0.082, 0.045 * Math.sin(time * 4.4), 0)
+      out.tail.set(-0.12, 0.055, 0.008 * breathe)
+      frontLeft.offset.set(-0.004, 0, 0.018)
+      frontRight.offset.set(0.004, 0, 0.016)
+      rearLeft.offset.z = rearRight.offset.z = 0.009
+      break
+    case 'side':
+    case 'sleep':
+      out.roll = -1.52 + 0.014 * breathe
+      out.pitch = 0.030
+      out.verticalScale = 0.96 + 0.017 * breathe
+      out.flankContact = 1
+      out.head.set(0.032, 0.13, 0.045)
+      out.tail.set(0.06, -0.14, 2.47)
+      out.ears[0] = -0.11 + out.ears[0] * (pose === 'sleep' ? 0.10 : 0.46)
+      out.ears[1] = -0.53 + out.ears[1] * (pose === 'sleep' ? 0.12 : 0.42)
+      if (pose === 'sleep') out.blink = 0.96
+      frontLeft.follow = frontRight.follow = rearLeft.follow = rearRight.follow = 0.76
+      frontLeft.offset.set(-0.022, -0.115, 0.052)
+      frontRight.offset.set(-0.028, -0.075, 0.065)
+      rearLeft.offset.set(-0.023, -0.144, -0.031)
+      rearRight.offset.set(-0.034, -0.050, -0.044)
+      frontLeft.pitch = -0.09
+      frontRight.pitch = -0.13
+      rearLeft.pitch = 0.11
+      rearRight.pitch = 0.16
+      break
+    case 'hop': {
+      const progress = clamp(time / 0.58, 0, 1)
+      const lift = Math.sin(progress * Math.PI)
+      const stretch = Math.sin(progress * tau)
+      out.pitch = -0.25 * stretch + 0.09 * lift
+      out.height = 0.012 * lift
+      out.verticalScale = 1 - 0.075 * pulse(progress, 0.90, 0.13)
+      out.head.set(-0.09 * stretch, 0, 0)
+      out.tail.set(0.26 * stretch - 0.13 * lift, 0.09 * lift, -0.06 * stretch)
+      out.ears[0] += 0.09 * stretch
+      out.ears[1] += 0.071 * stretch
+      frontLeft.offset.set(-0.008 * lift, 0.058 * lift, 0.025 * stretch - 0.027 * lift)
+      frontRight.offset.set(0.008 * lift, 0.059 * lift, 0.027 * stretch - 0.030 * lift)
+      rearLeft.offset.set(-0.009 * lift, 0.066 * lift, -0.032 * stretch + 0.018 * lift)
+      rearRight.offset.set(0.009 * lift, 0.061 * lift, -0.033 * stretch + 0.018 * lift)
+      for (const paw of out.paws) paw.pitch = -0.28 * lift
+      break
+    }
+    case 'run': {
+      const cycle = time / 0.34 * tau
+      out.pitch = 0.082 * Math.sin(cycle * 2 + 0.35)
+      out.roll = 0.032 * Math.sin(cycle)
+      out.height = 0.008 + 0.011 * Math.sin(cycle * 2) ** 2
+      out.head.set(0.06 - 0.6 * out.pitch, 0, -0.46 * out.roll)
+      out.tail.set(-0.14 - 0.75 * out.pitch, 0.17 * Math.sin(cycle), 0.10 * Math.cos(cycle))
+      out.ears[0] += 0.040 * Math.sin(cycle)
+      out.ears[1] += 0.041 * Math.sin(cycle + 0.65)
+      for (let index = 0; index < out.paws.length; index++) {
+        const stride = cycle + (index === 1 || index === 2 ? Math.PI : 0) + (index >= 2 ? 0.30 : 0)
+        const swing = Math.max(0, Math.sin(stride))
+        out.paws[index].offset.z = Math.cos(stride) * (index < 2 ? 0.052 : 0.063)
+        out.paws[index].offset.y = (index < 2 ? 0.036 : 0.048) * swing ** 1.7
+        out.paws[index].pitch = -0.28 * swing
+      }
+      break
+    }
+    case 'play': {
+      const gesture = time / 1.70 * tau
+      const reach = 0.5 - 0.5 * Math.cos(gesture)
+      out.pitch = -0.18 * reach
+      out.roll = 0.055 * Math.sin(gesture)
+      out.height = 0.007 * reach
+      out.head.set(0.12 * reach, 0.16 * Math.sin(gesture), 0.06 * Math.sin(gesture + 0.8) * reach)
+      out.tail.set(0.15 * reach, -0.17 * Math.sin(gesture), 0.050 * Math.cos(gesture))
+      out.ears[0] += 0.075 * Math.sin(gesture) * reach
+      out.ears[1] -= 0.032 * Math.sin(gesture) * reach
+      frontLeft.offset.set(0.014 * reach, 0.073 * reach, 0.033 * reach)
+      frontRight.offset.set(-0.008 * reach, 0.026 * pulse(time % 1.70, 1.02, 0.39), 0.016 * reach)
+      frontLeft.pitch = -0.31 * reach
+      break
+    }
+    case 'wipe': {
+      const arc = time % 1.56
+      const swipe = pulse(arc, 0.43, 0.30) + 0.87 * pulse(arc, 1.01, 0.32)
+      out.pitch = -0.15 - 0.22 * swipe
+      out.height = 0.025 + 0.019 * swipe
+      out.head.set(0.075 * swipe, 0.08 * Math.sin(arc * 7) * swipe, -0.04 * swipe)
+      out.tail.set(0.23 * swipe, 0.10 * swipe, 0)
+      frontLeft.follow = frontRight.follow = 0.96
+      frontLeft.offset.set(0.037 * swipe, 0.041 + 0.075 * swipe, 0.019 + 0.037 * swipe)
+      frontRight.offset.set(-0.005, 0.032 + 0.012 * swipe, 0.019)
+      frontLeft.pitch = -0.42 * swipe
+      out.blink = Math.max(out.blink, 0.53 * swipe)
+      break
+    }
+    case 'stretch': {
+      const reach = smoothstep(time, 0, 0.34) * (1 - smoothstep(time, 1.03, 1.57))
+      out.pitch = 0.11 * reach
+      out.height = 0.024 * reach
+      out.forward = 0.024 * reach
+      out.verticalScale = 1 - 0.115 * reach
+      out.head.set(0.25 * reach, 0, 0)
+      out.headOffset.z = 0.026 * reach
+      out.tail.set(0.52 * reach, 0.11 * reach, -0.13 * reach)
+      frontLeft.offset.set(-0.014 * reach, 0, 0.085 * reach)
+      frontRight.offset.set(0.013 * reach, 0, 0.084 * reach)
+      rearLeft.offset.z = rearRight.offset.z = -0.026 * reach
+      break
+    }
+    case 'eat': {
+      const nibble = 0.5 - 0.5 * Math.cos(time * tau * 4.75)
+      out.pitch = -0.55
+      out.height = 0.065
+      out.forward = 0.009
+      out.head.set(0.19 + 0.045 * nibble, 0.018 * Math.sin(time * 2.7), 0)
+      out.tail.set(0.51, 0.09, -0.09)
+      out.chew = nibble
+      out.pellet = 1
+      frontLeft.follow = frontRight.follow = 1
+      frontLeft.offset.set(0.023, 0.074 + 0.003 * nibble, 0.043)
+      frontRight.offset.set(-0.031, 0.086 + 0.003 * nibble, 0.061)
+      frontLeft.pitch = -0.21
+      frontRight.pitch = -0.20
+      rearLeft.offset.z = rearRight.offset.z = -0.039
+      break
+    }
+    case 'drink': {
+      const lap = 0.5 - 0.5 * Math.cos(time * tau * 4.3)
+      out.pitch = -0.66
+      out.height = 0.080
+      out.forward = 0.068
+      out.headOffset.set(0, 0.006, 0.025)
+      out.head.set(0.07 + 0.021 * lap, 0, 0)
+      out.tail.set(0.65, 0.08, -0.11)
+      out.chew = 0.42 * lap
+      out.lick = lap
+      frontLeft.follow = frontRight.follow = 1
+      frontLeft.offset.set(0.025, 0.141, 0.078)
+      frontRight.offset.set(-0.018, 0.085, 0.067)
+      frontLeft.pitch = -0.46
+      frontRight.pitch = -0.45
+      rearLeft.offset.z = rearRight.offset.z = -0.050
+      break
+    }
+    case 'sniff': {
+      const survey = Math.sin(time * 4.2)
+      const whisk = 0.5 - 0.5 * Math.cos(time * tau * 3.8)
+      out.pitch = -0.08
+      out.head.set(-0.12 + 0.045 * whisk, 0.13 * survey, -0.038 * survey)
+      out.headOffset.set(0, 0.008 + 0.006 * whisk, 0.008 + 0.006 * whisk)
+      out.ears[0] += 0.09 * survey
+      out.ears[1] -= 0.11 * survey
+      break
+    }
+    case 'groom': {
+      const timeThrough = time / 1.36 * tau
+      const motion = Math.sin(timeThrough)
+      const left = Math.max(0, motion)
+      const right = Math.max(0, -motion)
+      out.pitch = -0.37 - 0.14 * motion ** 2
+      out.height = 0.041
+      out.head.set(0.11, 0.15 * motion, -0.10 * motion)
+      out.tail.set(0.48, 0.14 * motion, -0.12)
+      out.blink = Math.max(out.blink, 0.65 * Math.abs(motion))
+      frontLeft.follow = frontRight.follow = 0.93
+      frontLeft.offset.set(0.014 * left, 0.034 + 0.101 * left, 0.019 + 0.024 * left)
+      frontRight.offset.set(-0.018 * right, 0.037 + 0.112 * right, 0.019 + 0.039 * right)
+      frontLeft.pitch = -0.49 * left
+      frontRight.pitch = -0.49 * right
+      rearLeft.offset.z = rearRight.offset.z = -0.020
+      break
+    }
+  }
+}
+
+function neckWeight(z: number) {
+  return smoothstep(z, 0.049, 0.132)
+}
+
+function skin(mesh: THREE.Mesh, parent: THREE.Group, isTailVertex: (index: number) => boolean) {
+  const points = mesh.geometry.getAttribute('position')
+  const joints = new Uint16Array(points.count * 4)
+  const weights = new Float32Array(points.count * 4)
+  for (let index = 0; index < points.count; index++) {
+    const start = index * 4
+    if (isTailVertex(index)) {
+      joints[start] = 2
+      weights[start] = 1
+    } else {
+      const head = neckWeight(points.getZ(index))
+      joints[start + 1] = 1
+      weights[start] = 1 - head
+      weights[start + 1] = head
+    }
+  }
+  mesh.geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4))
+  mesh.geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+  const result = new THREE.SkinnedMesh(mesh.geometry, mesh.material)
+  result.position.copy(mesh.position)
+  result.quaternion.copy(mesh.quaternion)
+  result.scale.copy(mesh.scale)
+  result.name = mesh.name
+  result.userData = mesh.userData
+  result.castShadow = mesh.castShadow
+  result.receiveShadow = mesh.receiveShadow
+  result.frustumCulled = false
+  mesh.removeFromParent()
+  parent.add(result)
+  return result
+}
+
+function attachAt(part: THREE.Object3D, parent: THREE.Object3D, origin: THREE.Vector3) {
+  part.position.sub(origin)
+  parent.add(part)
+}
+
+function bone(parent: THREE.Object3D, name: string, center: THREE.Vector3) {
+  const part = new THREE.Bone()
+  part.name = name
+  part.position.copy(center)
+  parent.add(part)
+  return part
+}
+
+interface Leg {
+  group: THREE.Group
+  origin: THREE.Vector3
+  limbs: THREE.Object3D[]
+  arm?: {
+    mesh: THREE.Mesh
+    hind: boolean
+    rotation: THREE.Quaternion
+    scale: THREE.Vector3
+    axis: THREE.Vector3
+    upper: THREE.Vector3
+    lower: THREE.Vector3
+    length: number
+  }
+}
+
+function buildLegs(model: THREE.Group, parts: THREE.Mesh[]) {
+  const result: Leg[] = []
+  const armTemplate = parts.find(part => part.name === 'Short furred forearm')
+  for (const front of [true, false]) {
+    for (const side of [-1, 1]) {
+      const paw = parts.find(part => part.name === (front ? 'Tucked front paw' : 'Tucked back paw') && part.position.x * side > 0)
+      if (!paw) throw new Error('Chinchilla model is missing a paw')
+      const digits = parts.filter(part => part.parent === model
+        && part.name === (front ? 'Tiny fore toes' : 'Hind toe tip') && part.position.x * side > 0)
+      const origin = new THREE.Vector3(paw.position.x, 0, paw.position.z)
+      const group = new THREE.Group()
+      group.name = (side < 0 ? 'Left ' : 'Right ') + (front ? 'front wrist' : 'back ankle')
+      group.position.copy(origin)
+      model.add(group)
+      const limbs = [paw, ...digits]
+      for (const part of limbs) attachAt(part, group, origin)
+      const arm = front ? parts.find(part => part.name === 'Short furred forearm' && part.position.x * side > 0)
+        : armTemplate?.clone()
+      if (!arm) {
+        result.push({ group, origin, limbs })
+        continue
+      }
+      if (!front) {
+        arm.name = 'Furred hind hock'
+        arm.visible = false
+        arm.position.copy(origin).add(new THREE.Vector3(-side * 0.004, 0.044, -0.011))
+        arm.quaternion.setFromUnitVectors(forwards, new THREE.Vector3(-side * 0.19, 0.93, -0.24).normalize())
+        arm.scale.set(0.0145, 0.0135, 0.030)
+        model.add(arm)
+      }
+      const axis = forwards.clone().applyQuaternion(arm.quaternion)
+      const upper = arm.position.clone().addScaledVector(axis, arm.scale.z)
+      const lower = arm.position.clone().addScaledVector(axis, -arm.scale.z)
+      result.push({
+        group, origin, limbs,
+        arm: { mesh: arm, hind: !front, rotation: arm.quaternion.clone(), scale: arm.scale.clone(), axis, upper, lower, length: arm.scale.z * 2 },
+      })
+    }
+  }
+  return result
+}
+
+function groundSamples(body: THREE.Mesh, tail: THREE.Mesh, coat: THREE.Mesh, tailFiberStart: number) {
+  const data: number[] = []
+  const trunk: THREE.Vector3[] = []
+  const skull: THREE.Vector3[] = []
+  const plume: THREE.Vector3[] = []
+  for (const mesh of [body, tail, coat]) {
+    const point = mesh.geometry.getAttribute('position')
+    for (let index = 0; index < point.count; index++) {
+      const z = point.getZ(index)
+      const tailVertex = mesh === tail || (mesh === coat && index >= tailFiberStart)
+      const weight = tailVertex ? -1 : neckWeight(z)
+      if (weight > 0 && weight < 1) {
+        data.push(point.getX(index), point.getY(index), z, weight)
+        continue
+      }
+      const region = weight < 0 ? plume : weight === 0 ? trunk : skull
+      region.push(new THREE.Vector3().fromBufferAttribute(point, index))
+    }
+  }
+  // Rigid skin regions need only their outside vertices to calculate the lowest point
+  // at any tilt. Keep full samples across the much smaller, deforming neck seam.
+  for (const [points, weight] of [[trunk, 0], [skull, 1], [plume, -1]] as const) {
+    const corners = new Set<THREE.Vector3>()
+    const hull = new ConvexHull().setFromPoints(points)
+    for (const face of hull.faces) {
+      const edge = face.edge
+      corners.add(edge.head().point)
+      corners.add(edge.next.head().point)
+      corners.add(edge.prev.head().point)
+    }
+    for (const point of corners) data.push(point.x, point.y, point.z, weight)
+  }
+  return new Float32Array(data)
+}
+
+function treadRise(forward: number, radius: number) {
+  const along = Math.min(Math.abs(forward), radius * 0.92)
+  return radius - Math.sqrt(radius * radius - along * along)
+}
+
+function minimumY(samples: Float32Array, body: THREE.Matrix4, head: THREE.Matrix4, tail: THREE.Matrix4, wheelRadius?: number) {
+  const b = body.elements
+  const h = head.elements
+  const t = tail.elements
+  let min = Infinity
+  for (let index = 0; index < samples.length; index += 4) {
+    const x = samples[index]
+    const y = samples[index + 1]
+    const z = samples[index + 2]
+    const influence = samples[index + 3]
+    const hipsY = b[1] * x + b[5] * y + b[9] * z + b[13]
+    const skullY = h[1] * x + h[5] * y + h[9] * z + h[13]
+    let height = influence < 0 ? t[1] * x + t[5] * y + t[9] * z + t[13] : lerp(hipsY, skullY, influence)
+    if (wheelRadius && height < wheelRadius * 0.5) {
+      const hipsZ = b[2] * x + b[6] * y + b[10] * z + b[14]
+      const skullZ = h[2] * x + h[6] * y + h[10] * z + h[14]
+      const forward = influence < 0 ? t[2] * x + t[6] * y + t[10] * z + t[14] : lerp(hipsZ, skullZ, influence)
+      height -= treadRise(forward, wheelRadius)
+    }
+    min = Math.min(min, height)
+  }
+  return min
+}
+
+export function createChinchillaRig(model: THREE.Group): {
+  apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend?: number, wheelRadius?: number): void
+} {
+  const parts = model.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh)
+  const shell = parts.find(part => part.name.startsWith('Cream plush coat'))
+  const fur = parts.find(part => part.name.startsWith('Layered wisps'))
+  const tail = parts.find(part => part.name.startsWith('Swept tail'))
+  if (!shell || !fur || !tail) throw new Error('Chinchilla model is missing its coat or tail')
+
+  const tailFiberStart = Number(fur.userData.tailFiberStart)
+  const samples = groundSamples(shell, tail, fur, tailFiberStart)
+  const torso = new THREE.Group()
+  torso.name = 'Chinchilla posture'
+  model.add(torso)
+  const spine = bone(torso, 'Torso bone', new THREE.Vector3())
+  const head = bone(spine, 'Neck bone', neck)
+  const tailPivot = bone(spine, 'Tail bone', tailBase)
+  const jawOrigin = new THREE.Vector3(0, 0.090, 0.243)
+  const jaw = new THREE.Group()
+  jaw.name = 'Short jaw hinge'
+  jaw.position.copy(jawOrigin).sub(neck)
+  head.add(jaw)
+  const mouthDetail = new THREE.SphereGeometry(1, 16, 10)
+  const mouth = new THREE.Mesh(mouthDetail, new THREE.MeshStandardMaterial({ color: 0x664744, roughness: 0.86 }))
+  mouth.name = 'Open mouth during chewing'
+  mouth.position.set(0, 0.081, 0.263).sub(jawOrigin)
+  mouth.scale.set(0.0059, 0.0029, 0.0023)
+  mouth.visible = false
+  jaw.add(mouth)
+  const tongue = new THREE.Mesh(mouthDetail, new THREE.MeshStandardMaterial({ color: 0xc88881, roughness: 0.73 }))
+  tongue.name = 'Brief drinking tongue'
+  tongue.position.set(0, 0.086, 0.271).sub(jawOrigin)
+  tongue.scale.set(0.0037, 0.0013, 0.0041)
+  tongue.visible = false
+  jaw.add(tongue)
+  const pellet = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.0066, 0.016, 9),
+    new THREE.MeshStandardMaterial({ color: 0x887051, roughness: 0.94 }))
+  pellet.name = 'Held feed pellet'
+  pellet.position.set(0.001, 0.075, 0.278).sub(neck)
+  pellet.rotation.set(0.23, 0.03, -0.71)
+  pellet.visible = false
+  head.add(pellet)
+  const shellSkin = skin(shell, torso, () => false)
+  const furSkin = skin(fur, torso, index => index >= tailFiberStart)
+  attachAt(tail, tailPivot, tailBase)
+  const legs = buildLegs(model, parts)
+
+  const ears = parts.filter(part => part.name.startsWith('Dusky rounded'))
+  const whiskers = parts.find(part => part.name === 'Fine white whiskers')
+  const whiskerBuffer = whiskers?.geometry.getAttribute('position')
+  const whiskerRest = whiskerBuffer?.array.slice()
+  if (whiskers) whiskers.frustumCulled = false
+  let flexedWhiskers = false
+  const eyes: { mesh: THREE.Mesh; height: number }[] = []
+  const catchlights: THREE.Mesh[] = []
+  const earPivots = ears.map(ear => {
+    const origin = new THREE.Vector3().fromArray(ear.userData.posePivot)
+    const pivot = new THREE.Group()
+    pivot.name = 'Ear hinge'
+    pivot.position.copy(origin).sub(neck)
+    head.add(pivot)
+    attachAt(ear, pivot, origin)
+    return pivot
+  })
+  for (const part of parts) {
+    if (part.parent !== model || part.name === 'Short furred forearm') continue
+    if (part.name === 'Soft mouth crease' || part.name === 'Soft midline below nose') {
+      attachAt(part, jaw, jawOrigin)
+      continue
+    }
+    if (part.name === 'Rounded dark eye') eyes.push({ mesh: part, height: part.scale.y })
+    if (part.name === 'Soft catchlight') catchlights.push(part)
+    attachAt(part, head, neck)
+  }
+
+  model.updateWorldMatrix(true, true)
+  const skeleton = new THREE.Skeleton([spine, head, tailPivot])
+  shellSkin.bind(skeleton, shellSkin.matrixWorld)
+  furSkin.bind(skeleton, furSkin.matrixWorld)
+  const disposeSkin = () => {
+    skeleton.dispose()
+    shellSkin.geometry.removeEventListener('dispose', disposeSkin)
+  }
+  shellSkin.geometry.addEventListener('dispose', disposeSkin)
+
+  const neutral = frame()
+  const target = frame()
+  const start = frame()
+  const current = frame()
+  const headMatrix = new THREE.Matrix4()
+  const tailMatrix = new THREE.Matrix4()
+  const inverseNeck = new THREE.Matrix4().makeTranslation(-neck.x, -neck.y, -neck.z)
+  const inverseTail = new THREE.Matrix4().makeTranslation(-tailBase.x, -tailBase.y, -tailBase.z)
+  const footShapes = new THREE.Matrix4()
+  const footOrigin = new THREE.Vector3()
+  const armRoot = new THREE.Vector3()
+  const armWrist = new THREE.Vector3()
+  const armDirection = new THREE.Vector3()
+  const inverseHeadMatrix = new THREE.Matrix4()
+  let activePose: ChinchillaPose | undefined
+  let startingPose: ChinchillaPose | undefined
+
+  function updateLeg(leg: Leg, wanted: PawPose, posture: THREE.Matrix4, wheelRadius?: number) {
+    const group = leg.group
+    footOrigin.copy(leg.origin).applyMatrix4(posture)
+    group.position.copy(leg.origin).lerp(footOrigin, wanted.follow).add(wanted.offset)
+    group.quaternion.identity().slerp(torso.quaternion, wanted.follow)
+    const onWheel = wheelRadius !== undefined && wheelRadius > 0
+    const slope = onWheel ? Math.asin(clamp(group.position.z / wheelRadius, -0.78, 0.78)) : 0
+    group.rotateX(wanted.pitch - slope)
+    group.updateMatrix()
+
+    let lowerEdge = Infinity
+    for (const limb of leg.limbs) {
+      limb.updateMatrix()
+      const elements = footShapes.multiplyMatrices(group.matrix, limb.matrix).elements
+      // An ellipsoid's vertical support is the length of its transformed Y row.
+      lowerEdge = Math.min(lowerEdge, elements[13] - Math.hypot(elements[1], elements[5], elements[9]))
+    }
+    const tread = onWheel ? wheelRadius * (1 - Math.cos(slope)) : 0
+    if (lowerEdge < -1e-7 || tread !== 0) {
+      group.position.y += Math.max(0, -lowerEdge) + tread
+      group.updateMatrix()
+    }
+
+    const arm = leg.arm
+    if (!arm) return
+    const stretchSupport = 0.64 * smoothstep(current.forward, 0, 0.019) * smoothstep(current.pitch, 0.035, 0.095)
+    const hindSupport = arm.hind
+      ? Math.max(smoothstep(-current.pitch, 0.18, 0.38), 0.71 * current.flankContact, stretchSupport)
+      : 1
+    if (arm.hind) {
+      arm.mesh.visible = hindSupport > 0
+      if (!arm.mesh.visible) return
+    }
+    armRoot.copy(arm.upper).applyMatrix4(posture)
+    armWrist.copy(arm.lower).sub(leg.origin).applyMatrix4(group.matrix)
+    armDirection.subVectors(armRoot, armWrist)
+    const length = Math.max(0.001, armDirection.length())
+    arm.mesh.position.copy(armRoot).lerp(armWrist, 0.5)
+    arm.mesh.quaternion.setFromUnitVectors(arm.axis, armDirection.multiplyScalar(1 / length)).multiply(arm.rotation)
+    arm.mesh.scale.copy(arm.scale)
+    arm.mesh.scale.x *= hindSupport
+    arm.mesh.scale.y *= hindSupport
+    arm.mesh.scale.z *= length / arm.length
+  }
+
+  function settleWhiskers(skull: THREE.Matrix4, wheelRadius?: number) {
+    if (!whiskerBuffer || !whiskerRest) return
+    const heads = skull.elements
+    const inverse = inverseHeadMatrix.copy(skull).invert().elements
+    let flexed = false
+    for (let index = 0; index < whiskerRest.length; index += 3) {
+      const x = whiskerRest[index]
+      const y = whiskerRest[index + 1]
+      const z = whiskerRest[index + 2]
+      const height = heads[1] * x + heads[5] * y + heads[9] * z + heads[13]
+      let ground = 0.003
+      if (wheelRadius) {
+        const fore = heads[2] * x + heads[6] * y + heads[10] * z + heads[14]
+        ground += treadRise(fore, wheelRadius)
+      }
+      if (height < ground) {
+        const delta = ground + 0.002 * Math.tanh((height - ground) / 0.002) - height
+        whiskerBuffer.setXYZ(index / 3, x + inverse[4] * delta, y + inverse[5] * delta, z + inverse[6] * delta)
+        flexed = true
+      } else if (flexedWhiskers) {
+        whiskerBuffer.setXYZ(index / 3, x, y, z)
+      }
+    }
+    if (flexed || flexedWhiskers) whiskerBuffer.needsUpdate = true
+    flexedWhiskers = flexed
+  }
+
+  function apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend = 1, wheelRadius?: number) {
+    if (pose !== activePose || previousPose !== startingPose) {
+      if (activePose && activePose === previousPose) interpolate(start, current, current, 0)
+      else samplePose(start, previousPose ?? pose, 0, neutral)
+      activePose = pose
+      startingPose = previousPose
+    }
+    samplePose(target, pose, phase, neutral)
+    const onWheel = wheelRadius !== undefined && wheelRadius > 0
+    interpolate(current, start, target, clamp(blend, 0, 1))
+
+    torso.rotation.set(current.pitch, 0, current.roll)
+    const flank = current.flankContact
+    torso.scale.set(lerp(1, 0.66, flank), current.verticalScale, onWheel ? 0.94 : 1)
+    torso.position.copy(hip).multiply(torso.scale).applyQuaternion(torso.quaternion).negate().add(hip)
+    torso.position.y += current.height + (onWheel ? 0.018 : 0)
+    torso.position.z += current.forward
+    head.position.copy(neck).add(current.headOffset)
+    head.position.x += 0.041 * flank
+    head.position.z += 0.010 * flank
+    if (onWheel) {
+      head.position.y += 0.006
+      head.position.z -= 0.018
+    }
+    head.rotation.set(current.head.x - (onWheel ? 0.092 : 0), current.head.y, current.head.z)
+    tailPivot.rotation.set(current.tail.x + (onWheel ? 0.42 : 0),
+      current.tail.y + (onWheel ? 0.58 : 0), current.tail.z - (onWheel ? 0.20 : 0))
+    torso.updateMatrix()
+    head.updateMatrix()
+    tailPivot.updateMatrix()
+
+    headMatrix.multiplyMatrices(torso.matrix, head.matrix).multiply(inverseNeck)
+    tailMatrix.multiplyMatrices(torso.matrix, tailPivot.matrix).multiply(inverseTail)
+    const bottom = minimumY(samples, torso.matrix, headMatrix, tailMatrix, onWheel ? wheelRadius : undefined)
+    const settlingGap = 0.0045 + 0.004 * flank * (1 - flank)
+    const correction = Math.max(0, 0.006 - bottom) * (1 - flank) + (settlingGap - bottom) * flank
+    if (correction !== 0) {
+      torso.position.y += correction
+      torso.updateMatrix()
+      headMatrix.elements[13] += correction
+    }
+
+    for (let index = 0; index < legs.length; index++) updateLeg(legs[index], current.paws[index], torso.matrix, wheelRadius)
+    settleWhiskers(headMatrix, onWheel ? wheelRadius : undefined)
+    for (let index = 0; index < earPivots.length; index++) {
+      const side = index === 0 ? -1 : 1
+      const flex = current.ears[index]
+      earPivots[index].rotation.set(-0.42 * flex, side * 0.42 * flex, -side * flex)
+    }
+    const opening = 1 - 0.93 * current.blink
+    for (const eye of eyes) eye.mesh.scale.y = eye.height * opening
+    for (const glint of catchlights) glint.visible = opening > 0.67
+    jaw.rotation.x = 0.21 * current.chew
+    mouth.visible = current.chew > 0.27
+    mouth.scale.set(0.0059, 0.0029 * current.chew, 0.0023)
+    tongue.visible = current.lick > 0.32
+    tongue.scale.set(0.0037, 0.0013, 0.0041 * current.lick)
+    tongue.position.z = 0.027 + 0.005 * current.lick
+    pellet.visible = current.pellet > 0.46
+    pellet.rotation.z = -0.71 + 0.07 * current.chew
+  }
+
+  return { apply }
+}

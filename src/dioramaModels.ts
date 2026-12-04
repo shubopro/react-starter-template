@@ -5,7 +5,7 @@ import { createGalleryArtwork } from './galleryArtwork'
 import { createPondView } from './pondWindow'
 import { createStudioSetup } from './studioSetup'
 import { createAeronChair } from './aeronChair'
-import { createChinchillaCage } from './chinchillaCage'
+import { createChinchillaHabitat } from './chinchillaHabitat'
 import { createMinnieFoodBowl } from './minnieFoodBowl'
 import { createMinnieMat } from './minnieMat'
 import { createMinnieWaterBowl } from './minnieWaterBowl'
@@ -1028,6 +1028,7 @@ export function createDiorama(): {
   floorCenterZ: number
   animatePond: (seconds: number) => void
   animateStudio: (seconds: number) => void
+  chinchilla: ReturnType<typeof createChinchillaHabitat>
   setFoodLevel: (level: number) => void
   setWaterLevel: (level: number) => void
 } {
@@ -1066,13 +1067,11 @@ export function createDiorama(): {
     landmarks[id] = { object: bowl.object, anchor: new THREE.Vector3(x, 0.23, z) }
     keep.add(bowl.object)
   }
-  const chinchillaCage = createChinchillaCage()
-  chinchillaCage.name = 'chinchilla-cage'
   // Align the furthest post and latch with the exposed Studio plank edges.
-  const cageBounds = new THREE.Box3().setFromObject(chinchillaCage, true)
-  chinchillaCage.position.set(7.39 - cageBounds.max.x, 0, floorBackZ + floorDepth - 0.009 - cageBounds.max.z)
-  studioDecor.add(chinchillaCage)
-  keep.add(chinchillaCage)
+  const chinchilla = createChinchillaHabitat()
+  chinchilla.cage.position.set(7.39 - chinchilla.bounds.max.x, 0, floorBackZ + floorDepth - 0.009 - chinchilla.bounds.max.z)
+  studioDecor.add(chinchilla.cage)
+  keep.add(chinchilla.cage)
   const mat = createMinnieMat()
   studioDecor.add(mat)
   keep.add(mat)
@@ -1085,7 +1084,7 @@ export function createDiorama(): {
 
   root.scale.x = -1
   return {
-    root, landmarks, floor: base, cutawayWalls, floorCenterZ,
+    root, landmarks, floor: base, cutawayWalls, floorCenterZ, chinchilla,
     animatePond: pond.animate, animateStudio, setFoodLevel: foodBowl.setLevel, setWaterLevel: waterBowl.setLevel,
   }
 }
