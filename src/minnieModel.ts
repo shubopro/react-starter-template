@@ -43,6 +43,21 @@ function fleckBand(value: number, center: number, width: number) {
   return Math.exp(-distance * distance)
 }
 
+function trunkContour(x: number, y: number, z: number): Dimensions {
+  const ribs = fleckBand(z, 0.36, 0.53)
+  const shoulder = fleckBand(z, 0.60 - 0.24 * y, 0.28)
+  const withers = fleckBand(z, 0.44, 0.26)
+  const sternum = fleckBand(z, 0.69, 0.25)
+  const loin = fleckBand(z, -0.31, 0.35)
+  const haunch = fleckBand(z, -0.70, 0.28)
+  const glute = haunch * smooth(y, -0.81, -0.28) * (1 - smooth(y, 0.12, 0.60))
+  const width = 0.89 + 0.24 * ribs + 0.14 * shoulder + 0.24 * haunch + 0.085 * glute - 0.16 * loin
+  const back = 0.94 + 0.14 * withers + 0.087 * haunch - 0.028 * loin
+  const underbody = 0.94 + 0.14 * ribs + 0.07 * haunch - 0.30 * loin
+  const center = 0.073 * loin + 0.043 * haunch - 0.025 * sternum
+  return [x * width, y * THREE.MathUtils.lerp(underbody, back, smooth(y, -0.32, 0.30)) + center, z]
+}
+
 function bodyFleece(position: Dimensions, size: Dimensions): FleeceColor {
   return (localX, localY, localZ, noise) => {
     const x = position[0] + localX * size[0]
@@ -66,12 +81,58 @@ function bodyFleece(position: Dimensions, size: Dimensions): FleeceColor {
   }
 }
 
+const faceCenter: Dimensions = [0, 0.123, 0.1275]
+const faceSize: Dimensions = [0.094, 0.086, 0.1435]
+const faceSections = [
+  [-0.016, 0, 0.129, 0.129], [0.003, 0.054, 0.086, 0.182], [0.036, 0.089, 0.055, 0.205],
+  [0.075, 0.095, 0.045, 0.208], [0.112, 0.084, 0.051, 0.197], [0.137, 0.069, 0.055, 0.179],
+  [0.159, 0.057, 0.065, 0.152], [0.183, 0.047, 0.073, 0.136], [0.211, 0.038, 0.076, 0.126],
+  [0.237, 0.034, 0.081, 0.124], [0.256, 0.029, 0.084, 0.122], [0.271, 0, 0.106, 0.106],
+] as const // Forward, width, underside, bridge.
+
+function faceRadius(next: number, channel: 1 | 2 | 3, mix: number) {
+  const near = faceSections[next - 1]
+  const far = faceSections[next]
+  const previous = faceSections[next - 2] ?? near
+  const following = faceSections[next + 1] ?? far
+  const span = far[0] - near[0]
+  const change = (far[channel] - near[channel]) / span
+  const tangent = (a: number, b: number) => a * b > 0 ? 2 * a * b / (a + b) : 0
+  const start = tangent(change, (near[channel] - previous[channel]) / Math.max(1e-6, near[0] - previous[0])) * span
+  const end = tangent(change, (following[channel] - far[channel]) / Math.max(1e-6, following[0] - far[0])) * span
+  const blend = mix * mix * (3 - 2 * mix)
+  return THREE.MathUtils.lerp(near[channel], far[channel], blend)
+    + mix * (1 - mix) * (start * (1 - mix) - end * mix)
+}
+
+function faceContour(x: number, y: number, z: number): Dimensions {
+  const forward = faceCenter[2] + faceSize[2] * z
+  const next = Math.max(1, faceSections.findIndex(section => section[0] >= forward - 1e-6))
+  const before = faceSections[next - 1]
+  const after = faceSections[next]
+  const mix = THREE.MathUtils.clamp((forward - before[0]) / (after[0] - before[0]), 0, 1)
+  const width = faceRadius(next, 1, mix)
+  const low = faceRadius(next, 2, mix)
+  const high = faceRadius(next, 3, mix)
+  const across = Math.sqrt(Math.max(1e-8, 1 - z * z))
+  // The same section carries the cheeks, brow and tapered muzzle all the way to the nose.
+  const height = 0.5 * (low + high) + 0.5 * (high - low) * y / across
+  const eyeSocket = 1 + 0.075 * fleckBand(forward, 0.147, 0.023) * fleckBand(height, 0.144, 0.026)
+  return [x * width * eyeSocket / (faceSize[0] * across), (height - faceCenter[1]) / faceSize[1], z]
+}
+
 function faceFleece(x: number, y: number, z: number, noise: number) {
-  const forehead = smooth(y, 0.09, 0.66) * smooth(z, -0.40, 0.76)
+  const forward = faceCenter[2] + faceSize[2] * z
+  const skull = (forward - 0.074) / 0.089
+  const forehead = smooth(y, 0.09, 0.66) * smooth(skull, -0.40, 0.76)
     * (0.22 + 0.43 * fleckBand(x, 0.26, 0.47))
-  const cheek = smooth(z, 0.04, 0.87) * smooth(Math.abs(x), 0.31, 0.77)
+  const cheek = smooth(skull, 0.04, 0.87) * smooth(Math.abs(x), 0.31, 0.77)
     * fleckBand(y, -0.34, 0.43) * (x > 0 ? 0.64 : 0.48)
-  return fleeceTone(0.15 + Math.max(forehead, cheek) + 0.08 * Math.sin(12 * x - 6 * z + 8 * y), noise)
+  const bridge = smooth(forward, 0.134, 0.208)
+  const cream = smooth(Math.abs(x), 0.085, 0.25) * fleckBand(y, -0.26 + 0.12 * Math.sin(x * 7 + z * 4), 0.55)
+    * (1 - smooth(forward, 0.250, 0.270)) * (x > 0 ? 0.81 : 0.69)
+  return fleeceTone(THREE.MathUtils.lerp(0.15 + Math.max(forehead, cheek), 0.085 + cream, bridge)
+    + 0.075 * Math.sin(12 * x - 6 * skull + 8 * y), noise)
 }
 
 function crownFleece(x: number, y: number, z: number, noise: number) {
@@ -86,13 +147,6 @@ function earColor(x: number, y: number, z: number, noise: number) {
   const wave = x + 0.12 * Math.sin(y * 4.1 + z * 2.4)
   const streak = smooth(z, 0.34, 0.83) * fleckBand(wave, 0.37, 0.11) * fleckBand(y, -0.34, 0.48)
   return fleeceTone(0.08 + edge * 0.38 + streak * 0.36, noise * 0.84)
-}
-
-function muzzleFleece(x: number, y: number, z: number, noise: number) {
-  // The cream strands follow the sides of the muzzle; the nose bridge and lower center stay black.
-  const cheek = smooth(Math.abs(x), 0.30, 0.79) * (1 - smooth(z, 0.40, 0.94))
-  const streak = fleckBand(y, -0.06 + 0.36 * Math.sin(x * 4.6 + z * 2.8), 0.52)
-  return fleeceTone(0.07 + cheek * (0.45 + streak * (x > 0 ? 0.60 : 0.47)), noise)
 }
 
 export function createMinnieModel(): {
@@ -114,9 +168,12 @@ export function createMinnieModel(): {
     map, normalMap, normalScale: new THREE.Vector2(0.85, 0.85),
     sheen: 0.045, sheenColor: new THREE.Color(0xa6a29d), sheenRoughness: 0.83,
   })
+  const detailedFleece = paintedFleece.clone()
+  detailedFleece.specularIntensity = 0.09
+  detailedFleece.sheen = 0.081
+  detailedFleece.normalScale.setScalar(1.10)
   const dark = material(0x22262a)
   const muzzle = material(0x2c3032)
-  const muzzleTip = material(0x24282b)
   const nose = material(0x13171a, 0.37)
   const noseShine = material(0x626c72, 0.41)
   const mouth = material(0x231d1d)
@@ -139,11 +196,13 @@ export function createMinnieModel(): {
   function volumeWithFleece(
     parent: THREE.Group, position: Dimensions, size: Dimensions, paint: THREE.MeshStandardMaterial,
     woolLength: number, seed: number, color: FleeceColor,
-    mask?: (x: number, y: number, z: number) => boolean, profile?: FleeceProfile,
+    mask?: (x: number, y: number, z: number) => boolean, profile?: FleeceProfile, strandDetail?: 'body' | 'paw' | 'muzzle',
   ) {
     const hull = pivot(parent, ...position)
-    const geometry = createMinnieCoatGeometry({ size, undercoat: paint.color, length: woolLength, seed, color, mask, profile })
-    const wool = new THREE.Mesh(geometry, paintedFleece)
+    const geometry = createMinnieCoatGeometry({
+      size, undercoat: paint.color, length: woolLength, seed, color, mask, profile, strandDetail,
+    })
+    const wool = new THREE.Mesh(geometry, strandDetail ? detailedFleece : paintedFleece)
     wool.scale.set(...size)
     wool.castShadow = wool.receiveShadow = true
     hull.add(wool)
@@ -152,14 +211,8 @@ export function createMinnieModel(): {
 
   const trunkPosition: Dimensions = [0, 0.351, -0.018]
   const trunkSize: Dimensions = [0.122, 0.122, 0.242]
-  const trunkProfile: FleeceProfile = (x, y, z) => {
-    const shoulder = fleckBand(z, 0.60, 0.33)
-    const rump = fleckBand(z, -0.70, 0.32)
-    return [x * (1 + 0.26 * shoulder + 0.22 * rump),
-      y * (1 + 0.09 * shoulder + 0.02 * rump), z]
-  }
   const trunk = volumeWithFleece(body, trunkPosition, trunkSize, coat, 0.029, 313,
-    bodyFleece(trunkPosition, trunkSize), undefined, trunkProfile)
+    bodyFleece(trunkPosition, trunkSize), undefined, trunkContour, 'body')
   const trunkFleece = trunk.children[0] as THREE.Mesh<THREE.BufferGeometry>
   const trunkPoses = [1, -1].map((flex) => {
     const shape = trunkFleece.geometry.clone()
@@ -185,19 +238,26 @@ export function createMinnieModel(): {
     (_x, y, _z, noise) => fleeceTone(0.08 + 0.12 * smooth(y, 0.24, 0.8), noise))
   tailTip.rotation.x = -0.57
 
-  const headRest = 0.438
+  const headLowering = 0.021
+  const headRest = 0.438 - headLowering
   const headForward = 0.132
+  const neckRestY = 0.006
+  const collarRest = -0.033
+  const collarForward = 0.028
   const head = pivot(body, 0, headRest, headForward)
-  const neck = volumeWithFleece(head, [0, 0.010, 0.032], [0.069, 0.094, 0.063], coat, 0.021, 198,
+  const neck = volumeWithFleece(head, [0, neckRestY, 0.032], [0.069, 0.083, 0.064], coat, 0.020, 198,
     (x, y, z, noise) => fleeceTone(0.12 + 0.61 * smooth(z, 0.42, 0.88) * fleckBand(x, -0.29, 0.59)
-      * (1 - smooth(y, 0.06, 0.70)), noise))
+      * (1 - smooth(y, 0.06, 0.70)), noise), undefined, (x, y, z) => [
+      x * (1 + 0.12 * (1 - smooth(y, -0.76, 0.12))), y, z + 0.14 * y,
+    ])
   neck.rotation.x = 0.16
-  volumeWithFleece(head, [0, 0.123, 0.074], [0.094, 0.086, 0.089], coat, 0.020, 51,
-    faceFleece, (x, y, z) => z < 0.60 || y > 0.43 || Math.abs(x) > 0.82)
+  const face = volumeWithFleece(head, faceCenter, faceSize, coat, 0.011, 51, faceFleece, undefined, faceContour, 'muzzle')
+  face.name = 'Continuous cheek and muzzle coat'
   volumeWithFleece(head, [0.004, 0.180, 0.077], [0.094, 0.069, 0.090], coat, 0.020, 822, crownFleece)
 
-  const collar = pivot(head, 0, -0.041, 0.022)
+  const collar = pivot(head, 0, collarRest, collarForward)
   collar.rotation.x = 0.11
+  collar.scale.set(1.036, 1, 1.047)
   const leather = material(0x794725, 0.67)
   const band = new THREE.Mesh(new THREE.CylinderGeometry(0.071, 0.074, 0.015, 32, 1, true), leather)
   band.scale.z = 0.98
@@ -256,29 +316,34 @@ export function createMinnieModel(): {
     return lid
   })
 
-  volumeWithFleece(head, [0, 0.102, 0.178], [0.057, 0.041, 0.067], muzzle, 0.012, 723,
-    muzzleFleece,
-    (x, y, z) => y < 0.78 || z > 0.53 || Math.abs(x) < 0.46)
-  const snout = volumeWithFleece(head, [0, 0.099, 0.220], [0.044, 0.031, 0.049], muzzleTip, 0.009, 427,
-    (x, y, z, noise) => fleeceTone(0.05 + 0.38 * smooth(Math.abs(x), 0.44, 0.80) * (1 - smooth(z, 0.28, 0.79))
-      * smooth(y, -0.61, 0.35), noise))
-  snout.rotation.x = 0.08
-  volume(head, [0, 0.111, 0.263], [0.034, 0.020, 0.018], nose)
-  volume(head, [0, 0.104, 0.272], [0.025, 0.014, 0.0125], nose)
-  for (const side of [-1, 1]) {
-    volume(head, [side * 0.016, 0.112, 0.276], [0.011, 0.006, 0.0048], eyePupil)
-    for (let dot = 0; dot < 3; dot++) {
-      volume(head, [side * (0.026 + dot * 0.005), 0.089 + (dot % 2) * 0.006, 0.260 - dot * 0.007],
-        [0.0025, 0.0023, 0.0028], dark)
-    }
+  const noseGeometry = smoothGeometry.clone()
+  const noseVertices = noseGeometry.getAttribute('position')
+  for (let index = 0; index < noseVertices.count; index++) {
+    const x = noseVertices.getX(index)
+    const y = noseVertices.getY(index)
+    const z = noseVertices.getZ(index)
+    noseVertices.setXYZ(index, x * (0.85 + 0.18 * smooth(y, -0.82, 0.40)), y, z + 0.11 * y)
   }
-  volume(head, [-0.010, 0.124, 0.274], [0.0065, 0.0026, 0.0020], noseShine)
+  noseGeometry.computeVertexNormals()
+  const nosePad = new THREE.Mesh(noseGeometry, nose)
+  nosePad.name = 'Tapered nose pad'
+  nosePad.position.set(0, 0.110, 0.264)
+  nosePad.scale.set(0.030, 0.018, 0.020)
+  nosePad.castShadow = nosePad.receiveShadow = true
+  head.add(nosePad)
+  for (const side of [-1, 1]) {
+    const nostril = volume(head, [side * 0.014, 0.110, 0.281], [0.007, 0.004, 0.0018], eyePupil)
+    nostril.rotation.y = side * 0.29
+  }
+  volume(head, [-0.010, 0.122, 0.277], [0.0054, 0.0016, 0.0015], noseShine)
 
   const jaw = pivot(head, 0, 0.079, 0.146)
-  volume(jaw, [0, 0.001, 0.062], [0.043, 0.011, 0.064], mouth)
-  volumeWithFleece(jaw, [0, -0.011, 0.063], [0.039, 0.017, 0.062], muzzle, 0.009, 933,
-    (x, y, z, noise) => fleeceTone(0.05 + 0.43 * smooth(Math.abs(x), 0.39, 0.82) * smooth(y, -0.75, 0.53)
-      * (1 - smooth(z, 0.21, 0.92)), noise))
+  jaw.name = 'Hinged lower jaw'
+  volume(jaw, [0, 0.002, 0.059], [0.031, 0.0055, 0.058], mouth)
+  volumeWithFleece(jaw, [0, -0.0055, 0.061], [0.0325, 0.0120, 0.059], muzzle, 0.007, 933,
+    (x, y, z, noise) => fleeceTone(0.07 + 0.43 * smooth(Math.abs(x), 0.28, 0.82) * smooth(y, -0.75, 0.49)
+      * (1 - smooth(z, 0.21, 0.92)), noise), undefined, (x, y, z) => [x * (1 - 0.19 * smooth(z, 0.12, 0.82)),
+      y + 0.24 * (1 - smooth(z, -0.66, 0.25)) + 0.15 * smooth(z, 0.14, 0.86), z], 'muzzle')
   const tongueRest = 0.104
   const tongue = volume(jaw, [0, 0.009, tongueRest], [0.021, 0.006, 0.034], tongueMaterial)
   tongue.visible = false
@@ -310,7 +375,11 @@ export function createMinnieModel(): {
 
     volumeWithFleece(hip, [0, -0.052 * legLengthScale, rear ? -0.005 : 0.002],
       [rear ? 0.047 : 0.039, 0.083 * legLengthScale, rear ? 0.049 : 0.044],
-      coat, 0.018, 39 + row * 2 + index, upperColor)
+      coat, 0.018, 39 + row * 2 + index, upperColor, undefined, (x, y, z) => {
+        const upper = smooth(y, -0.58, 0.63)
+        const inward = side * (rear ? 0.25 : 0.07) * upper
+        return [x * (0.91 + 0.18 * upper) - inward, y, z + (rear ? -0.12 : -0.065) * upper]
+      })
     volumeWithFleece(knee, [0, -0.043 * legLengthScale, 0],
       [rear ? 0.036 : 0.035, 0.073 * legLengthScale, rear ? 0.034 : 0.036],
       coat, 0.016, 94 + row * 3 + index, upperColor)
@@ -325,7 +394,7 @@ export function createMinnieModel(): {
     toes.receiveShadow = true
     foot.add(toes)
     volumeWithFleece(foot, [0, 0.009, 0.013], [0.034, 0.016, 0.036], dark,
-      0.009, 301 + row * 3 + index, pawColor, (_x, y) => y > -0.26)
+      0.009, 301 + row * 3 + index, pawColor, (_x, y) => y > -0.26, undefined, 'paw')
     return { hip, knee, ankle, foot, homeZ, upperLength, middleLength, distalLength, rear, side }
   }))
 
@@ -375,9 +444,10 @@ export function createMinnieModel(): {
     head.position.y -= (headRest - 0.264) * headDown + breathRise * 0.85
     head.position.z -= 0.015 * headDown
     head.rotation.set(0.24 * headDown, -0.12 * headDown, 0.12 * headDown)
-    neck.position.set(0, 0.010 + 0.041 * headDown, 0.032 - 0.028 * headDown)
+    neck.position.set(0, THREE.MathUtils.lerp(neckRestY, 0.051, headDown), 0.032 - 0.028 * headDown)
     neck.rotation.x = 0.16 + 1.05 * headDown
-    collar.position.y = -0.041 + 0.030 * headDown
+    collar.position.y = THREE.MathUtils.lerp(collarRest, -0.011, headDown)
+    collar.position.z = THREE.MathUtils.lerp(collarForward, 0.022, headDown)
     collar.rotation.x = 0.11 - 0.51 * headDown
     tail.rotation.set(0.58 * resting, 0.31 * resting, 0)
     for (const [index, ear] of ears.entries()) {
@@ -405,9 +475,10 @@ export function createMinnieModel(): {
     body.rotation.set(0, 0, 0)
     head.position.y = headRest
     head.position.z = headForward
-    neck.position.set(0, 0.010, 0.032)
+    neck.position.set(0, neckRestY, 0.032)
     neck.rotation.x = 0.16
-    collar.position.y = -0.041
+    collar.position.y = collarRest
+    collar.position.z = collarForward
     collar.rotation.x = 0.11
     flexTrunk(0)
     head.rotation.set(0.024 * Math.sin(seconds * 2.1), 0.050 * Math.sin(seconds * 0.8), 0)
@@ -522,7 +593,7 @@ export function createMinnieModel(): {
       body.position.y -= 0.023 * active
       body.rotation.x = 0.079 * active
       // Reach the food or water surface from the lowered standing pose.
-      head.position.y += ((drinking ? 0.025 : -0.049) + fillHeight) * active
+      head.position.y += ((drinking ? 0.025 : -0.049) + fillHeight + headLowering) * active
         + (drinking ? -0.012 : 0.014) * beat * feeding
       head.position.z += (drinking || fill > 1 ? 0.110 : 0.144) * reach
       head.rotation.x = 1.049 * active + (drinking ? 0.018 : 0.034) * beat * feeding

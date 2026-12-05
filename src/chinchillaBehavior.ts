@@ -79,6 +79,16 @@ const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const ease = (t: number) => t * t * (3 - 2 * t)
 
+function easeFlightEdges(progress: number) {
+  const edge = 0.07
+  const distance = Math.min(progress, 1 - progress)
+  if (distance >= edge) return progress
+  const u = distance / edge
+  // Match the grounded endpoints with zero speed and acceleration, leaving midflight timing intact.
+  const eased = edge * u ** 3 * (6 - 8 * u + 3 * u ** 2)
+  return progress < 0.5 ? eased : 1 - eased
+}
+
 // Cage-space outlines of the crouching trunk, the turning tail, and the planted soles.
 const groundOutline = [
   [-0.147, 0.255], [0.115, 0.255], [0.160, 0.206], [0.165, -0.029],
@@ -113,7 +123,7 @@ interface HopProfile {
 
 const boardHops: Record<'floor' | 'lower' | 'middle', { up: HopProfile; down: HopProfile }> = {
   floor: {
-    up: { low: [-0.02763, 0.24009], high: [-0.23664, -0.11857], power: 1.65477, crest: 0.63684, lift: 0.04319 },
+    up: { low: [-0.02763, 0.23009], high: [-0.23664, -0.11857], power: 1.65477, crest: 0.63684, lift: 0.04319 },
     down: { low: [0.02633, 0.19172], high: [-0.27764, -0.16348], power: 1.34764, crest: 0.59434, lift: 0.04538 },
   },
   lower: {
@@ -161,9 +171,9 @@ export function createChinchillaBehavior(
 
   function jump(path: (progress: number) => Position, direction: ChinchillaJump['direction'], duration: number, landOn?: Location) {
     steps.push(
-      { pose: 'hop', duration: 0.20, jump: { stage: 'load', direction } },
+      { pose: 'hop', duration: 0.40, jump: { stage: 'load', direction } },
       { pose: 'hop', duration, path, landOn, jump: { stage: 'flight', direction } },
-      { pose: 'hop', duration: 0.24, jump: { stage: 'land', direction } },
+      { pose: 'hop', duration: 0.32, jump: { stage: 'land', direction } },
     )
   }
 
@@ -174,9 +184,10 @@ export function createChinchillaBehavior(
       const t = up ? progress : 1 - progress
       const eased = ease(t ** power)
       const cross = lowBoard === 'floor' ? 0.94 * eased + 0.06 * ease(t) : eased
+      const fall = Math.max(0, (t - crest) / (1 - crest))
       const y = t <= crest
         ? apex - (apex - low.y) * (1 - t / crest) ** 3
-        : apex - lift * ((t - crest) / (1 - crest)) ** 2
+        : apex - lift * fall ** 2 * ease(Math.min(1, fall / 0.20))
       return {
         x: lerp(low.x, high.x, cross),
         y,
@@ -326,7 +337,7 @@ export function createChinchillaBehavior(
       shuffle(place)
       if (angle) {
         if ((steps.at(-1)?.pose ?? frame.pose) !== 'ground') steps.push({ pose: 'ground', duration: 0.16 })
-        steps.push({ pose: 'ground', duration: 0.26 + Math.abs(angle) * 0.23, turn: angle })
+        steps.push({ pose: 'ground', duration: 0.31 + Math.abs(angle) * 0.25, turn: angle })
       }
       current.yaw = yaw
     }
@@ -490,7 +501,7 @@ export function createChinchillaBehavior(
     else if (pose === 'wheel') {
       hold('run', 2.8 + random() * 2.2, true)
       hold('crouch', 0.42)
-      if (!reducedMotion) request = { kind: 'approach', board: 'floor' }
+      request = { kind: 'approach', board: 'floor' }
     } else if (pose === 'hop') {
       const rise = location === 'upper' ? 0.013 : 0.070
       const place = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
@@ -504,7 +515,7 @@ export function createChinchillaBehavior(
         : pose === 'groom' ? 2.9 : pose === 'crouch' || pose === 'stand' ? 2.4 : 1.65
       hold(pose, duration)
     }
-    if (pose !== 'sleep' && pose !== 'sit' && pose !== 'ground') hold('ground', 2.6 + random() * 2.5)
+    if (pose !== 'sleep' && pose !== 'sit' && pose !== 'ground' && pose !== 'wheel') hold('ground', 2.6 + random() * 2.5)
   }
 
   function begin(step: Step) {
@@ -544,17 +555,18 @@ export function createChinchillaBehavior(
       frame.phase += elapsed
       frame.blend = ease(Math.min(frame.phase / 0.16, 1))
       const progress = Math.min(1, active.elapsed / step.duration)
-      frame.jump = step.jump ? { ...step.jump, progress } : undefined
+      const motionProgress = step.jump?.stage === 'flight' ? easeFlightEdges(progress) : progress
+      frame.jump = step.jump ? { ...step.jump, progress: motionProgress } : undefined
       frame.turn = step.turn === undefined ? undefined : { progress, angle: step.turn }
       frame.shuffle = undefined
       if (step.turn !== undefined) {
         frame.yaw = from.yaw + step.turn * ease(progress)
       } else if (step.path) {
-        const point = step.path(progress)
+        const point = step.path(motionProgress)
         frame.x = point.x
         frame.y = point.y
         frame.z = point.z
-        frame.yaw = point.yaw
+        frame.yaw += wrap(point.yaw - frame.yaw)
       } else if (step.to) {
         const mix = ease(progress)
         if (step.shuffle) {

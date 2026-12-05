@@ -5,7 +5,11 @@ import { createChinchillaModel } from './chinchillaModel'
 import { createChinchillaRig } from './chinchillaPose'
 
 export type { ChinchillaBoard } from './chinchillaBehavior'
-export type ChinchillaTarget = ChinchillaBoard | 'chinchilla'
+export type ChinchillaTarget = ChinchillaBoard | 'chinchilla' | 'wheel'
+
+export function isChinchillaBoard(target: ChinchillaTarget | null | undefined): target is ChinchillaBoard {
+  return !!target && target !== 'chinchilla' && target !== 'wheel'
+}
 
 const animalScale = 0.75
 const boardNames = {
@@ -47,6 +51,11 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   })
   const behavior = createChinchillaBehavior(shelves, options)
   const wheel = cage.getObjectByName('chinchilla-wheel-spinner')
+  const wheelOpening = new THREE.Mesh(new THREE.CircleGeometry(chinchillaWheel.radius, 48),
+    new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, visible: false }))
+  wheelOpening.name = 'chinchilla-wheel-opening'
+  wheelOpening.position.set(chinchillaWheel.x, chinchillaWheel.y, chinchillaWheel.z + chinchillaWheel.treadWidth / 2)
+  cage.add(wheelOpening)
   const cameraLocal = new THREE.Vector3()
 
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.63, 0.51), new THREE.ShaderMaterial({
@@ -62,7 +71,7 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   shadow.raycast = () => {}
   cage.add(shadow)
   const supports = Object.values(shelves).sort((a, b) => b.y - a.y)
-  const targets = [body, ...boards.keys()]
+  const targets = [body, ...boards.keys(), wheelOpening, ...(wheel ? [wheel] : [])]
 
   function update(delta: number) {
     const frame = behavior.update(delta)
@@ -92,7 +101,9 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   function pick(raycaster: THREE.Raycaster): ChinchillaTarget | null {
     const hit = raycaster.intersectObjects(targets)[0]
     if (!hit) return null
-    return hit.object === body ? 'chinchilla' : boards.get(hit.object) ?? null
+    if (hit.object === body) return 'chinchilla'
+    if (hit.object === wheelOpening || wheel?.getObjectById(hit.object.id)) return 'wheel'
+    return boards.get(hit.object) ?? null
   }
 
   function approach(board: ChinchillaBoard, cameraPosition: THREE.Vector3) {
@@ -102,7 +113,9 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   }
 
   function tap(target: ChinchillaTarget, double: boolean, cameraPosition: THREE.Vector3) {
-    if (!double) behavior.avoid(target === 'chinchilla' ? undefined : target)
+    if (target === 'wheel') {
+      if (double) behavior.cue('wheel')
+    } else if (!double) behavior.avoid(target === 'chinchilla' ? undefined : target)
     else if (target === 'chinchilla') behavior.descend()
     else approach(target, cameraPosition)
   }

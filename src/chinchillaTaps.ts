@@ -19,12 +19,12 @@ export function createChinchillaTaps(select: (target: ChinchillaTarget, double: 
     const previous = pending
     if (previous) {
       const distance = Math.hypot(x - previous.x, y - previous.y)
-      // The animal can cross in front of the same point on a board between taps.
+      // The animal may cross in front of the same spot between taps.
       const sameTarget = previous.target === target || (distance <= (touch ? 10 : 6)
         && (previous.target === 'chinchilla' || target === 'chinchilla'))
       cancel()
       if (previous.type === type && sameTarget && now - previous.at <= wait && distance <= (touch ? 25 : 16)) {
-        select(previous.target, true)
+        select(target === 'wheel' ? target : previous.target, true)
         return
       }
       select(previous.target, false)

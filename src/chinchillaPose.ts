@@ -92,38 +92,43 @@ function pulse(time: number, center: number, radius: number) {
 interface JumpKey {
   at: number
   body: [pitch: number, directionalPitch: number, height: number, reach: number, heightScale: number, lengthScale: number]
+  haunches?: [seat: number, lumbar: number, thoracic: number]
   front: [height: number, reach: number, pitch: number]
   rear: [height: number, reach: number, pitch: number]
   follow: [headTilt: number, tailTilt: number, earTuck: number]
 }
 
-const jumpLoadEnd = 0.18
-const jumpFlightEnd = 0.80
+const jumpLoadEnd = 0.24
+const jumpFlightEnd = 0.81
 const jumpRest: Omit<JumpKey, 'at'> = {
   body: [0, 0, 0, 0, 1, 1],
   front: [0, 0, 0], rear: [0, 0, 0], follow: [0, 0, 0],
 }
 const jumpKeys: readonly JumpKey[] = [
   { at: 0, ...jumpRest },
-  // Weight moves back over both hind feet while the shoulders stay above the forefeet.
-  { at: 0.125, body: [0.038, -0.035, -0.021, -0.024, 0.79, 0.98],
-    front: [0, 0.014, 0], rear: [0, 0.017, 0], follow: [-0.028, 0.15, -0.045] },
+  { at: 0.068, body: [-0.102, -0.014, -0.021, -0.016, 0.96, 0.98],
+    haunches: [0.24, -0.05, -0.03], front: [0, 0, 0], rear: [0, 0, 0], follow: [0.10, 0.18, -0.032] },
+  // Fold toward the planted hind paws, then open the knees and lift the chest into takeoff.
+  { at: 0.126, body: [-0.392, -0.028, -0.038, -0.031, 0.92, 0.98],
+    haunches: [0.79, -0.17, -0.12], front: [0.013, -0.008, 0.18], rear: [0, 0, 0], follow: [0.35, 0.88, -0.035] },
+  { at: 0.194, body: [-0.241, -0.060, -0.004, -0.009, 1.015, 1.025],
+    haunches: [0.14, -0.068, -0.04], front: [0.026, 0.007, 0.028], rear: [0, 0, 0], follow: [0.09, 0.54, 0.04] },
   { at: jumpLoadEnd, body: [-0.092, -0.105, 0.009, 0.013, 1.03, 1.040],
-    front: [0.027, 0.023, -0.11], rear: [0, -0.035, 0], follow: [-0.022, 0.21, 0.090] },
+    front: [0.035, 0.023, -0.11], rear: [0, 0, 0], follow: [-0.022, 0.21, 0.090] },
   // Hind feet finish the push, then all four paws gather under the body.
-  { at: 0.265, body: [-0.127, -0.115, 0.025, 0.025, 1.04, 1.055],
+  { at: 0.318, body: [-0.127, -0.115, 0.025, 0.025, 1.04, 1.055],
     front: [0.060, 0.003, -0.26], rear: [0.035, -0.056, 0.22], follow: [0.019, 0.33, 0.14] },
-  { at: 0.442, body: [-0.029, -0.060, 0.015, 0.006, 0.93, 0.99],
+  { at: 0.481, body: [-0.029, -0.060, 0.015, 0.006, 0.93, 0.99],
     front: [0.079, -0.023, -0.23], rear: [0.085, 0.041, -0.19], follow: [0.046, -0.034, 0.035] },
-  { at: 0.657, body: [0.072, -0.030, 0.022, 0.022, 0.98, 1.035],
+  { at: 0.678, body: [0.072, -0.030, 0.022, 0.022, 0.98, 1.035],
     front: [0.053, 0.061, 0.11], rear: [0.059, 0.050, -0.23], follow: [-0.060, -0.19, -0.065] },
-  // Forefeet have landed at the stage boundary; the hind feet arrive immediately after.
+  // Land forefeet first, then set the hind feet down without moving the planted paws.
   { at: jumpFlightEnd, body: [0.10, -0.028, 0.004, 0.027, 0.99, 1.018],
-    front: [0, 0.059, 0], rear: [0.028, 0.038, -0.14], follow: [-0.071, 0.11, 0.105] },
-  { at: 0.855, body: [0.082, -0.015, -0.024, 0.016, 0.79, 0.977],
-    front: [0, 0.059, 0], rear: [0, 0.037, 0], follow: [0.046, 0.26, 0.13] },
-  { at: 0.928, body: [0.013, 0, -0.005, 0.006, 0.95, 1],
-    front: [0.011, 0.028, 0.035], rear: [0, 0.018, 0], follow: [-0.021, -0.06, -0.045] },
+    front: [0, 0, 0], rear: [0.028, 0, -0.14], follow: [-0.071, 0.11, 0.105] },
+  { at: 0.868, body: [0.075, -0.015, -0.025, 0.014, 0.85, 0.977],
+    front: [0, 0, 0], rear: [0, 0, 0], follow: [0.032, 0.24, 0.10] },
+  { at: 0.935, body: [0.020, 0, -0.006, 0.006, 0.95, 1],
+    front: [0, 0, 0], rear: [0, 0, 0], follow: [-0.005, 0.09, 0.010] },
   { at: 1, ...jumpRest },
 ]
 
@@ -138,14 +143,14 @@ function jumpValue(
   const second = jumpKeys[section + 1]
   const previous = jumpKeys[section - 1]
   const next = jumpKeys[section + 2]
-  const a = first[part][channel]
-  const b = second[part][channel]
+  const a = first[part]?.[channel] ?? 0
+  const b = second[part]?.[channel] ?? 0
   const interval = second.at - first.at
   const slope = (b - a) / interval
   const startTangent = previous
-    ? jumpTangent((a - previous[part][channel]) / (first.at - previous.at), slope) * interval : 0
+    ? jumpTangent((a - (previous[part]?.[channel] ?? 0)) / (first.at - previous.at), slope) * interval : 0
   const endTangent = next
-    ? jumpTangent(slope, (next[part][channel] - b) / (next.at - second.at)) * interval : 0
+    ? jumpTangent(slope, ((next[part]?.[channel] ?? 0) - b) / (next.at - second.at)) * interval : 0
   const t = clamp((time - first.at) / interval, 0, 1)
   const t2 = t * t
   const t3 = t2 * t
@@ -165,7 +170,11 @@ function sampleTravelJump(out: PoseFrame, jump: ChinchillaJump, neutral: PoseFra
   out.forward = jumpValue(section, time, 'body', 3)
   out.verticalScale = jumpValue(section, time, 'body', 4)
   out.lengthScale = jumpValue(section, time, 'body', 5)
-  const anticipation = pulse(time, 0.157, 0.141)
+  out.seat = jumpValue(section, time, 'haunches', 0)
+  out.hockFullness = 1 + 0.18 * out.seat
+  out.lumbar = jumpValue(section, time, 'haunches', 1)
+  out.thoracic = jumpValue(section, time, 'haunches', 2)
+  const anticipation = pulse(time, 0.197, 0.143)
   out.head.set(jumpValue(section, time, 'follow', 0) - 0.037 * anticipation * jump.direction, 0, 0)
   out.tail.set(jumpValue(section, time, 'follow', 1), 0.066 * Math.sin(time * tau) ** 2, 0.035 * anticipation)
   const tuck = jumpValue(section, time, 'follow', 2)
@@ -173,18 +182,20 @@ function sampleTravelJump(out: PoseFrame, jump: ChinchillaJump, neutral: PoseFra
   out.ears[1] = tuck * 0.83
   out.blink = 0.46 * pulse(time, 0.853, 0.062)
 
-  const foreLift = Math.max(0, jumpValue(section, time, 'front', 0))
+  const gather = smoothstep(time, 0.058, 0.125) * (1 - smoothstep(time, 0.176, 0.259))
+  const foreLift = Math.max(0, jumpValue(section, time, 'front', 0)) - 0.060 * gather
   const foreReach = jumpValue(section, time, 'front', 1)
   const forePitch = jumpValue(section, time, 'front', 2)
   const rearLift = Math.max(0, jumpValue(section, time, 'rear', 0))
   const rearReach = jumpValue(section, time, 'rear', 1)
   const rearPitch = jumpValue(section, time, 'rear', 2)
-  const width = pulse(time, 0.16, 0.145) + 0.66 * pulse(time, 0.825, 0.095)
+  const width = pulse(time, 0.46, 0.32)
   out.paws[0].offset.set(-0.007 * width, foreLift, foreReach)
   out.paws[1].offset.set(0.007 * width, foreLift * 0.91, foreReach * 0.96)
   out.paws[2].offset.set(-0.006 * width, rearLift, rearReach)
   out.paws[3].offset.set(0.006 * width, rearLift * 0.94, rearReach * 1.04)
-  out.paws[0].pitch = out.paws[1].pitch = forePitch
+  out.paws[0].follow = out.paws[1].follow = 0.87 * gather
+  out.paws[0].pitch = out.paws[1].pitch = forePitch + 0.47 * gather
   out.paws[2].pitch = out.paws[3].pitch = rearPitch
 }
 
@@ -516,11 +527,11 @@ function pawStep(progress: number, cycles: number, order: number) {
     if (index < 0) return 0
     if (index >= cycles - 1) return 1
     // Paired paws replant at the same point in the cycle so they stay apart.
-    return 0.04 + (index + 1) * period
+    return smoothstep(0.04 + (index + 1) * period, 0, 1)
   }
   return {
     placement: lerp(landing(cycle - 1), landing(cycle), smoothstep(swing, 0, 1)),
-    lift: cycle >= 0 && cycle < cycles && swing > 0 && swing < 1 ? Math.sin(Math.PI * swing) ** 1.7 : 0,
+    lift: cycle >= 0 && cycle < cycles && swing > 0 && swing < 1 ? Math.sin(Math.PI * swing) ** 2 : 0,
     swing,
   }
 }
@@ -531,40 +542,41 @@ function stepAround(out: PoseFrame, turn: ChinchillaTurn, legs: readonly Leg[]) 
   const direction = Math.sign(turn.angle)
   const cycles = Math.max(1, Math.ceil(Math.abs(turn.angle) / 1.12))
   const order = direction > 0 ? rightTurnOrder : leftTurnOrder
+  const weight = Math.sin(Math.PI * progress) ** 2
+  const sway = direction * Math.sin(tau * progress) * weight
   const look = direction * Math.min(1, Math.abs(turn.angle) / 0.65)
-    * smoothstep(progress, 0, 0.14) * (1 - smoothstep(progress, 0.72, 1))
-  out.head.y += 0.16 * look
-  out.tail.y -= 0.12 * look
-  out.ears[0] -= 0.040 * look
-  out.ears[1] += 0.040 * look
+    * smoothstep(progress, 0, 0.24) * (1 - smoothstep(progress, 0.60, 1))
+  out.head.y += 0.105 * look
+  out.tail.y -= 0.080 * look
+  out.ears[0] -= 0.026 * look
+  out.ears[1] += 0.026 * look
+  out.lateral += 0.006 * sway
+  out.roll += 0.022 * sway
+  out.height -= 0.002 * weight
+  out.pitch += 0.011 * weight
 
   for (let step = 0; step < order.length; step++) {
     const index = order[step]
     const front = index < 2
-    const side = index % 2 === 0 ? -1 : 1
     const paw = out.paws[index]
     const origin = legs[index].origin
-    const { placement, lift, swing } = pawStep(yawProgress, cycles, step)
+    const { placement, lift, swing } = pawStep(progress, cycles, step)
     const angle = turn.angle * (placement - yawProgress)
     const sine = Math.sin(angle)
     const cosine = Math.cos(angle)
 
     // Inverse-rotate the planted anchor so the cage-space foot stays still as the root turns.
-    paw.offset.set(origin.x * (cosine - 1) + origin.z * sine, (front ? 0.022 : 0.026) * lift,
+    paw.offset.set(origin.x * (cosine - 1) + origin.z * sine, (front ? 0.016 : 0.019) * lift,
       origin.z * (cosine - 1) - origin.x * sine)
     paw.follow = 0
-    paw.pitch = 0.29 * lift * (1 - 2 * swing)
+    paw.pitch = 0.18 * lift * (1 - 2 * swing)
     paw.yaw = angle
-    out.lateral -= side * 0.013 * lift
-    out.forward += (front ? -0.011 : 0.009) * lift
-    out.height -= 0.004 * lift
-    out.roll += side * 0.065 * lift
-    out.pitch += (front ? -0.035 : 0.027) * lift
   }
 }
 
 function stepAlong(out: PoseFrame, shuffle: ChinchillaShuffle) {
-  const progress = smoothstep(shuffle.progress, 0, 1)
+  const progress = clamp(shuffle.progress, 0, 1)
+  const travel = smoothstep(progress, 0, 1)
   const distance = Math.hypot(shuffle.x, shuffle.z)
   const stride = lerp(0.086, 0.105, Math.abs(shuffle.z) / distance)
   const cycles = Math.max(1, Math.ceil(distance / stride))
@@ -573,25 +585,24 @@ function stepAlong(out: PoseFrame, shuffle: ChinchillaShuffle) {
   const right = shuffle.x >= 0
   const order = backward ? (right ? rightBackStepOrder : leftBackStepOrder)
     : right ? rightTurnOrder : leftTurnOrder
+  const weight = strength * Math.sin(Math.PI * progress) ** 2
+  out.lateral += 0.005 * weight * shuffle.x / distance
+  out.pitch += 0.014 * weight * shuffle.z / distance
+  out.roll -= 0.018 * weight * shuffle.x / distance
+  out.height -= 0.002 * weight
 
   for (let step = 0; step < order.length; step++) {
     const index = order[step]
     const front = index < 2
-    const side = index % 2 === 0 ? -1 : 1
     const paw = out.paws[index]
     const { placement, lift, swing } = pawStep(progress, cycles, step)
     const load = strength * lift
     // The planted paw cancels the root's translation until its next step.
-    const movement = placement - progress
-    paw.offset.set(shuffle.x * movement, (front ? 0.022 : 0.025) * load, shuffle.z * movement)
+    const movement = placement - travel
+    paw.offset.set(shuffle.x * movement, (front ? 0.017 : 0.019) * load, shuffle.z * movement)
     paw.follow = 0
     paw.pitch = (backward ? -0.18 : 0.18) * load * (1 - 2 * swing)
     paw.yaw = 0
-    out.lateral -= side * 0.009 * load
-    out.forward += (front ? -0.008 : 0.006) * load
-    out.height -= 0.003 * load
-    out.roll += side * 0.048 * load
-    out.pitch += (front ? -0.025 : 0.022) * load
   }
 }
 

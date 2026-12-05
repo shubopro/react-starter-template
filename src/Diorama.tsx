@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createDiorama } from './dioramaModels';
-import type { ChinchillaBoard, ChinchillaTarget } from './chinchillaHabitat';
+import { isChinchillaBoard, type ChinchillaBoard, type ChinchillaTarget } from './chinchillaHabitat';
 import { createChinchillaTaps } from './chinchillaTaps';
 import { disposeScene } from './disposeScene';
 import { configureViewGestures } from './viewGestures';
@@ -389,11 +389,13 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		function draw(time: number) {
 			frame = 0;
 			updateCutaway();
+			let chinchillaInMotion = false;
 			if (!document.hidden) {
 				const ambient = !reduceMotion.matches;
 				if (ambient || chinchillaResponding) {
 					const delta = lastChinchillaFrame ? Math.min(0.08, (time - lastChinchillaFrame) / 1000) : 0;
-					chinchilla.update(delta);
+					const pose = chinchilla.update(delta);
+					chinchillaInMotion = !!(pose.jump || pose.turn || pose.shuffle || pose.wheelSpeed);
 					if (chinchillaResponding) chinchillaResponding = chinchilla.hasMovement();
 					lastChinchillaFrame = ambient || chinchillaResponding ? time : 0;
 				} else lastChinchillaFrame = 0;
@@ -429,7 +431,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				hoveringChinchilla = !!hit?.cageTarget;
 				if (pointerMoved) {
 					if (hit?.floor) startDwell(pointerPosition);
-					else if (hit?.cageTarget && hit.cageTarget !== 'chinchilla') {
+					else if (isChinchillaBoard(hit?.cageTarget)) {
 						startDwell({ ...pointerPosition, board: hit.cageTarget });
 					} else cancelDwell();
 				}
@@ -439,6 +441,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			highlightExhibit(dragging ? null : keyboardTarget ?? hovered);
 			canvas.style.cursor = dragging ? 'grabbing' : hovered || hoveringChinchilla ? 'pointer' : 'grab';
 			renderer.render(scene, camera);
+			if (chinchillaInMotion) requestDraw();
 		}
 
 		function pointerDown(event: PointerEvent) {
@@ -459,7 +462,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				const hit = findExhibit(event.clientX, event.clientY);
 				const start = { x: event.clientX, y: event.clientY, touchId: event.pointerId };
 				if (hit?.floor) startDwell(start);
-				else if (hit?.cageTarget && hit.cageTarget !== 'chinchilla') startDwell({ ...start, board: hit.cageTarget });
+				else if (isChinchillaBoard(hit?.cageTarget)) startDwell({ ...start, board: hit.cageTarget });
 			}
 			requestDraw();
 		}

@@ -4,6 +4,7 @@ type Dimensions = [number, number, number]
 type CoatColor = (x: number, y: number, z: number, noise: number) => number
 type CoatMask = (x: number, y: number, z: number) => boolean
 type CoatProfile = (x: number, y: number, z: number) => Dimensions
+type StrandDetail = 'body' | 'paw' | 'muzzle'
 
 interface CoatShape {
   size: Dimensions
@@ -13,6 +14,7 @@ interface CoatShape {
   color: CoatColor
   mask?: CoatMask
   profile?: CoatProfile
+  strandDetail?: StrandDetail
 }
 
 const tau = Math.PI * 2
@@ -140,11 +142,13 @@ function coatPatches(base: THREE.BufferGeometry, covered: Uint8Array, size: THRE
 }
 
 function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: CoatBuffers,
-  size: THREE.Vector3, length: number, random: () => number,
+  size: THREE.Vector3, length: number, random: () => number, detail?: StrandDetail,
 ) {
   const { patches, area } = coatPatches(base, covered, size)
   const roundedHead = size.z < 0.145 && length >= 0.019 ? 1.18 : 1
-  const count = Math.round(area * roundedHead * (5900 + 1600 * THREE.MathUtils.smoothstep(length, 0.009, 0.029)))
+  const density = detail === 'body' ? 10300 : detail === 'paw' ? 7600 : detail === 'muzzle' ? 8900
+    : roundedHead * (5900 + 1600 * THREE.MathUtils.smoothstep(length, 0.009, 0.029))
+  const count = Math.round(area * density)
   const { position, normal, color, uv } = base.attributes
   const center = new THREE.Vector3()
   const outward = new THREE.Vector3()
@@ -152,6 +156,7 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
   const beside = new THREE.Vector3()
   const axis = new THREE.Vector3()
   const scratch = new THREE.Vector3()
+  const direction = new THREE.Vector3(0, detail === 'body' ? -0.48 : -0.16, detail === 'body' ? -0.73 : 1)
   const tint = new THREE.Color()
   let search = 0
 
@@ -168,6 +173,9 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
       .addScaledVector(scratch.fromBufferAttribute(position, b), weightB)
       .addScaledVector(scratch.fromBufferAttribute(position, c), weightC)
       .multiply(size)
+    const muzzleDetail = detail === 'muzzle'
+      ? THREE.MathUtils.smoothstep(center.z / size.z, -0.13, 0.37) : 0
+    const fineStrands = detail && (detail !== 'muzzle' || muzzleDetail > 0.05)
     outward.fromBufferAttribute(normal, a).multiplyScalar(weightA)
       .addScaledVector(scratch.fromBufferAttribute(normal, b), weightB)
       .addScaledVector(scratch.fromBufferAttribute(normal, c), weightC)
@@ -181,10 +189,33 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
     beside.crossVectors(outward, across).normalize()
     const spin = random() * tau
     axis.copy(across).multiplyScalar(Math.cos(spin)).addScaledVector(beside, Math.sin(spin))
+    if (fineStrands) {
+      // Let the coat follow the back and sides with enough variation for individual curls.
+      scratch.copy(direction).addScaledVector(outward, -direction.dot(outward)).normalize()
+      axis.addScaledVector(scratch, detail === 'body' ? 0.58 : 0.38).normalize()
+    }
     const rotation = random() < 0.5 ? 1 : -1
     beside.crossVectors(outward, axis).multiplyScalar(rotation)
     const u = uv.getX(a) * weightA + uv.getX(b) * weightB + uv.getX(c) * weightC
     const v = uv.getY(a) * weightA + uv.getY(b) * weightB + uv.getY(c) * weightC
+
+    if (fineStrands) {
+      const thickCoat = detail === 'body'
+      const muzzle = detail === 'muzzle'
+      const loose = random() ** 1.8
+      const lengthFactor = muzzle ? 0.76 + muzzleDetail * 0.34 : 1
+      tint.multiplyScalar(0.69 + 0.65 * random())
+      appendWisp(buffers, center, outward, axis, beside, size, tint, u, v,
+        length * lengthFactor * ((thickCoat || muzzle ? 0.52 : 0.40) + loose * 0.34),
+        length * lengthFactor * ((thickCoat || muzzle ? 0.23 : 0.20) + loose * 0.26),
+        length * ((muzzle ? 0.017 : 0.012) + random() * 0.017), 0.41 + 0.48 * random(), rotation, true)
+      if (random() < (thickCoat ? 0.51 : muzzle ? 0.45 : 0.33)) {
+        appendCurl(buffers, center, outward, axis, beside, size, tint, u, v,
+          length * (0.115 + 0.16 * random()), length * (0.15 + 0.23 * loose),
+          Math.PI * (1.28 + 1.12 * random()), length * (0.014 + 0.013 * random()), 7, true)
+      }
+      continue
+    }
 
     tint.multiplyScalar(0.83 + random() * 0.36)
     appendWisp(buffers, center, outward, axis, beside, size, tint, u, v,
@@ -205,7 +236,7 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
 function appendWisp(
   buffers: CoatBuffers, root: THREE.Vector3, normal: THREE.Vector3, first: THREE.Vector3, second: THREE.Vector3,
   size: THREE.Vector3, color: THREE.Color, u: number, v: number,
-  length: number, rise: number, width: number, bend: number, rotation: number,
+  length: number, rise: number, width: number, bend: number, rotation: number, fine = false,
 ) {
   const start = buffers.position.length / 3
   const lean = new THREE.Vector3().copy(second).multiplyScalar(rotation).normalize()
@@ -226,15 +257,19 @@ function appendWisp(
     buffers.position.push(point.x, point.y, point.z)
     buffers.normal.push(shade.x, shade.y, shade.z)
     buffers.color.push(color.r * light, color.g * light, color.b * light)
-    buffers.uv.push(u, v)
+    if (fine) {
+      const across = index < 4 ? (index % 2 ? -0.0017 : 0.0017) : 0
+      buffers.uv.push(u + across, v + (index < 2 ? 0 : index < 4 ? 0.005 : 0.009))
+    } else buffers.uv.push(u, v)
   }
-  buffers.indices.push(start, start + 2, start + 1, start + 1, start + 2, start + 3, start + 2, start + 4, start + 3)
+  if (fine) buffers.indices.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4)
+  else buffers.indices.push(start, start + 2, start + 1, start + 1, start + 2, start + 3, start + 2, start + 4, start + 3)
 }
 
 function appendCurl(
   buffers: CoatBuffers, root: THREE.Vector3, normal: THREE.Vector3, first: THREE.Vector3, second: THREE.Vector3,
   size: THREE.Vector3, color: THREE.Color, u: number, v: number, radius: number, rise: number,
-  winding: number, thickness: number, segments: number,
+  winding: number, thickness: number, segments: number, fine = false,
 ) {
   const start = buffers.position.length / 3
   const strandCenter = new THREE.Vector3()
@@ -267,7 +302,8 @@ function appendCurl(
       out.multiply(size).normalize()
       buffers.normal.push(out.x, out.y, out.z)
       buffers.color.push(color.r * light, color.g * light, color.b * light)
-      buffers.uv.push(u, v)
+      if (fine) buffers.uv.push(u + (side - 1) * 0.002, v + t * 0.010)
+      else buffers.uv.push(u, v)
       if (ring === segments) continue
       const a = start + ring * sides + side
       const b = start + ring * sides + (side + 1) % sides
@@ -278,7 +314,7 @@ function appendCurl(
   }
 }
 
-export function createMinnieCoatGeometry({ size: dimensions, undercoat, length, seed, color, mask, profile }: CoatShape) {
+export function createMinnieCoatGeometry({ size: dimensions, undercoat, length, seed, color, mask, profile, strandDetail }: CoatShape) {
   const size = new THREE.Vector3(...dimensions)
   const base = sphereFor(size)
   const vertices = base.attributes.position
@@ -289,6 +325,7 @@ export function createMinnieCoatGeometry({ size: dimensions, undercoat, length, 
   const random = seededRandom(seed)
   const phase = random() * tau
   const curlDepth = Math.max(1, size.z / 0.145)
+  const fullness = strandDetail === 'body' ? 1.14 : strandDetail === 'paw' ? 1.08 : 1
 
   for (let index = 0; index < vertices.count; index++) {
     const px = vertices.getX(index)
@@ -305,7 +342,7 @@ export function createMinnieCoatGeometry({ size: dimensions, undercoat, length, 
     const loft = 0.34 + 0.089 * Math.sin(9.5 * x + 8.5 * y + 3.1 * depth + phase)
       * Math.cos(11.6 * depth - 7.2 * y + phase) + 0.046 * Math.sin(18.3 * y + 8.7 * depth - 11.2 * x + phase)
       + 0.034 * Math.sin(24.8 * x + 27.8 * y + 29.9 * depth)
-    outward.set(px / size.x, py / size.y, pz / size.z).normalize().multiplyScalar(length * loft).divide(size)
+    outward.set(px / size.x, py / size.y, pz / size.z).normalize().multiplyScalar(length * loft * fullness).divide(size)
     vertices.setXYZ(index, x + outward.x, y + outward.y, z + outward.z)
   }
   base.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -318,7 +355,7 @@ export function createMinnieCoatGeometry({ size: dimensions, undercoat, length, 
     uv: Array.from(base.attributes.uv.array),
     indices: Array.from(base.index.array),
   }
-  scatterCurls(base, covered, buffers, size, length, random)
+  scatterCurls(base, covered, buffers, size, length, random, strandDetail)
   base.setAttribute('position', new THREE.Float32BufferAttribute(buffers.position, 3))
   base.setAttribute('normal', new THREE.Float32BufferAttribute(buffers.normal, 3))
   base.setAttribute('color', new THREE.Float32BufferAttribute(buffers.color, 3))
