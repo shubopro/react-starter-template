@@ -198,7 +198,7 @@ export function createChinchillaCage() {
 		['upper', -0.30, 1.61, -0.18, 0.64, 0.45],
 	] as const) {
 		panel(x, y, z, w, 0.065, d, oak).name = `chinchilla-${level}-shelf`;
-		panel(x, y - 0.022, z + d / 2 + 0.004, w, 0.033, 0.012, endGrain);
+		panel(x, y - 0.022, z + d / 2 + 0.004, w, 0.033, 0.012, endGrain).name = `chinchilla-${level}-shelf-edge`;
 		panel(x, y - 0.067, -depth / 2 + 0.058, w - 0.084, 0.080, 0.055, steel);
 	}
 

@@ -123,19 +123,6 @@ const cupProfile: Profile = [
   [0.18, 0.34], [0.157, 0.34], [0.15, 0.29], [0.13, 0.08], [0, 0.06],
 ]
 
-const bowlProfile: Profile = [
-  [0, 0], [0.2, 0], [0.23, 0.035], [0.29, 0.065], [0.4, 0.11], [0.51, 0.19],
-  [0.58, 0.29], [0.59, 0.33], [0.56, 0.34], [0.53, 0.28], [0.47, 0.22],
-  [0.37, 0.15], [0.24, 0.1], [0.12, 0.08], [0, 0.08],
-]
-
-const jarProfile: Profile = [
-  [0, 0], [0.19, 0], [0.24, 0.05], [0.29, 0.14], [0.31, 0.26], [0.29, 0.37],
-  [0.24, 0.44], [0.14, 0.5], [0.13, 0.58], [0.15, 0.6], [0.15, 0.627],
-  [0.115, 0.628], [0.1, 0.52], [0.2, 0.43], [0.25, 0.36], [0.27, 0.22],
-  [0.22, 0.11], [0.16, 0.06], [0, 0.06],
-]
-
 function arch(x: number, floor: number, width: number, height: number) {
   const half = width / 2
   const spring = floor + height - half
@@ -365,32 +352,11 @@ function gallery(
   const plaster = surface(0xf0c6a7)
   const sandstone = surface(0xe1b68f)
 
-  const display = (
-    id: string, parent: THREE.Group, x: number, y: number, z: number, offset: number, scale = 1,
-  ) => {
-    const artwork = createGalleryArtwork(id)
-    if (!artwork) return
-    artwork.name = id
-    artwork.position.set(x, y, z)
-    // The room template is mirrored as a whole. Preserve the artwork's original handedness.
-    artwork.scale.set(-scale, scale, scale)
-    parent.add(artwork)
-    const anchor = artwork.getWorldPosition(new THREE.Vector3())
-    anchor.x *= -1
-    anchor.y += offset * scale
-    landmarks[id] = { object: artwork, anchor }
-    keep.add(artwork)
-    return artwork
-  }
-
-  // The two largest pieces retain their original positions and plinths.
   box(decor, -5.39, 0.536, 1.02, 1.46, 1.0, 1.24, sandstone, 0.048)
   box(decor, -5.39, 1.076, 1.02, 1.51, 0.083, 1.29, plaster, 0.031)
-  display('tide-vessel', decor, -5.39, 1.12, 1.02, 0.56)
 
   box(decor, -3.04, 0.650, -0.23, 1.25, 1.23, 1.23, terracotta, 0.048)
   box(decor, -3.04, 1.301, -0.23, 1.30, 0.075, 1.28, plaster, 0.031)
-  display('folded-form', decor, -3.04, 1.34, -0.23, 0.73)
 
   const shelves = group(back)
   shelves.name = 'gallery-floating-shelves'
@@ -405,11 +371,6 @@ function gallery(
     box(shelves, shelfX, y, z, shelfWidth, 0.12, depth, paleWood, 0.039)
     box(shelves, shelfX, y + 0.036, z + depth / 2 - 0.015, shelfWidth - 0.09, 0.018, 0.032, cream, 0.007)
   }
-  display('ash-bowl', back, -1.61, 1.311, -2.51, 0.19, 0.83)
-  display('copper-cup', back, -3.92, 1.311, -2.49, 0.23, 1.10)
-  display('reed-bottle', back, -1.42, 2.426, -2.58, 0.35, 1.08)
-  display('blue-study', back, -4.16, 2.426, -2.59, 0.55, 0.88)
-
   const cabinet = group(decor, collectionCabinetX, 0.034, -2.704)
   cabinet.name = 'collection-cabinet'
   const caseBase = 0.43
@@ -444,52 +405,52 @@ function gallery(
   box(cabinet, 0, shelfY + 0.053, -0.267, 1.90, 0.018, 0.022, brass, 0.007, false)
   box(cabinet, -0.35, 0.55, 0.065, 0.88, 0.031, 0.53, cabinetLining, 0.018)
   box(cabinet, 0.28, shelfY + 0.069, 0.050, 0.97, 0.031, 0.51, cabinetLining, 0.018)
-  display('collection-amber', cabinet, -0.35, 0.566, 0.064, 0.25, 1.04)
-  const shell = display('collection-shell', cabinet, 0.28, shelfY + 0.085, 0.08, 0.24, 1.05)
-  if (shell) shell.rotation.y = 0.10
   cabinet.updateWorldMatrix(true, true)
   compact(cabinet, keep)
   keep.add(cabinet)
 
-  // Each small ceramic sits on its own clear acrylic riser.
   const smallPlinth = group(decor, -1.42 - galleryTilePitch, 0, 2.88)
   smallPlinth.name = 'small-pottery-plinth'
   keep.add(smallPlinth)
   const plinthTop = 0.806
   box(smallPlinth, 0, 0.389, 0, 1.69, 0.71, 1.45, surface(0xd5ae91), 0.052)
-  box(smallPlinth, 0, 0.775, 0, 1.75, 0.062, 1.51, plaster, 0.027)
+  box(smallPlinth, 0, plinthTop - 0.031, 0, 1.75, 0.062, 1.51, plaster, 0.027).name = 'small-pottery-tabletop'
+
+  const standHeight = 0.19
+  const stand = group(smallPlinth, -0.37, plinthTop, -0.10)
+  stand.name = 'small-pottery-stand'
   const acrylic = new THREE.MeshStandardMaterial({
     color: 0xc0e3e0, transparent: true, opacity: 0.28, roughness: 0.20, depthWrite: false,
   })
   const acrylicEdge = new THREE.MeshStandardMaterial({
     color: 0xd5eeeb, transparent: true, opacity: 0.69, roughness: 0.29, depthWrite: false,
   })
-  for (const { id, x, z, width, depth, height, offset, scale = 1, yaw = 0 } of [
-    { id: 'seed-pod', x: -0.39, z: -0.37, width: 0.47, depth: 0.49, height: 0.53, offset: 0.28 },
-    {
-      id: 'blue-flower-cup', x: 0.43, z: -0.16, width: 0.50, depth: 0.45, height: 0.31,
-      offset: 0.66, scale: 0.27, yaw: 0.45,
-    },
-    { id: 'petal-dish', x: -0.08, z: 0.35, width: 0.58, depth: 0.51, height: 0.145, offset: 0.08 },
-    {
-      id: 'scaled-chain-cup', x: 0.49, z: 0.44, width: 0.43, depth: 0.40, height: 0.19,
-      offset: 0.66, scale: 0.27, yaw: 0.31,
-    },
-  ]) {
-    const riser = group(smallPlinth, x, plinthTop, z)
-    const block = box(riser, 0, height / 2, 0, width, height, depth, acrylic, 0.012, false)
-    const topRim = box(riser, 0, height - 0.012, 0, width + 0.012, 0.021, depth + 0.012, acrylicEdge, 0.009, false)
-    for (const acrylicPiece of [block, topRim]) {
-      acrylicPiece.receiveShadow = false
-      // The clear display material must never intercept a click meant for the ceramic.
-      acrylicPiece.raycast = () => undefined
-    }
-    keep.add(riser)
-    const artwork = display(id, smallPlinth, x, plinthTop + height + 0.002, z, offset, scale)
-    if (artwork) artwork.rotation.y = yaw
+  const block = box(stand, 0, standHeight / 2, 0, 0.43, standHeight, 0.40, acrylic, 0.012, false)
+  const topRim = box(stand, 0, standHeight - 0.012, 0, 0.442, 0.021, 0.412, acrylicEdge, 0.009, false)
+  for (const piece of [block, topRim]) {
+    piece.receiveShadow = false
+    piece.raycast = () => undefined
   }
+  keep.add(stand)
 
-
+  for (const { id, x, z, top, yaw } of [
+    { id: 'blue-flower-cup', x: 0.36, z: 0.08, top: plinthTop, yaw: 0.45 },
+    { id: 'scaled-chain-cup', x: stand.position.x, z: stand.position.z, top: plinthTop + standHeight, yaw: 0.31 },
+  ]) {
+    const cup = createGalleryArtwork(id)
+    if (!cup) continue
+    // Counter the room's reflection so the handles and handmade markings retain their handedness.
+    cup.name = id
+    cup.scale.set(-0.27, 0.27, 0.27)
+    cup.rotation.y = yaw
+    const bounds = new THREE.Box3().setFromObject(cup, true)
+    cup.position.set(x, top - bounds.min.y, z)
+    smallPlinth.add(cup)
+    const anchor = bounds.getCenter(new THREE.Vector3()).add(cup.getWorldPosition(new THREE.Vector3()))
+    anchor.x *= -1
+    landmarks[id] = { object: cup, anchor }
+    keep.add(cup)
+  }
 }
 
 type RegisterStudioObject = (id: string, parent: THREE.Group, x: number, z: number, y: number) => THREE.Group
@@ -927,9 +888,6 @@ function makeIsland(decor: THREE.Group, register: RegisterStudioObject) {
     hanging.rotation.y = Math.PI / 2
     hanging.rotation.z = 0.58
   }
-
-  vessel(island, -0.55, 0.331, 0.13, bowlProfile, surface(0xb8ad8e, 0.7), 0.47)
-  vessel(island, 0.55, 0.736, 0.18, jarProfile, surface(0x867b6a, 0.74), 0.42)
 
   const tools = register('tools', decor, islandX - 0.69, islandZ + 0.22, workHeight + 0.25)
   coaster(tools, 0, workHeight + 0.018, 0, 0.154, surface(0xc28663))

@@ -5,7 +5,8 @@ import { createChinchillaModel } from './chinchillaModel'
 import { createChinchillaRig } from './chinchillaPose'
 
 export type { ChinchillaBoard } from './chinchillaBehavior'
-export type ChinchillaTarget = ChinchillaBoard | 'chinchilla' | 'wheel'
+export type ChinchillaDestination = ChinchillaBoard | 'wheel'
+export type ChinchillaTarget = ChinchillaDestination | 'chinchilla'
 
 export function isChinchillaBoard(target: ChinchillaTarget | null | undefined): target is ChinchillaBoard {
   return !!target && target !== 'chinchilla' && target !== 'wheel'
@@ -29,12 +30,27 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     const board = cage.getObjectByName(name)
     if (!board) throw new Error(`Missing chinchilla enclosure board: ${level}`)
     boards.set(board, level as ChinchillaBoard)
+    const edge = cage.getObjectByName(`${name}-edge`)
+    if (edge) boards.set(edge, level as ChinchillaBoard)
     boardBounds.setFromObject(board, true)
     return [level, {
       x: board.position.x, y: boardBounds.max.y, z: board.position.z,
       width: boardBounds.max.x - boardBounds.min.x, depth: boardBounds.max.z - boardBounds.min.z,
     }]
   })) as Record<ChinchillaBoard, { x: number; y: number; z: number; width: number; depth: number }>
+
+  const outlineMaterial = new THREE.LineBasicMaterial({ color: 0xffbc61, toneMapped: false })
+  const outlines = new Map<ChinchillaDestination, THREE.Object3D>()
+  for (const board of Object.keys(shelves) as ChinchillaBoard[]) {
+    const { x, y, z, width, depth } = shelves[board]
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const
+    const perimeter = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners.map(([side, near]) =>
+      new THREE.Vector3(x + side * width / 2, y + 0.008, z + near * depth / 2))), outlineMaterial)
+    perimeter.visible = false
+    perimeter.raycast = () => {}
+    outlines.set(board, perimeter)
+    cage.add(perimeter)
+  }
 
   const animal = new THREE.Group()
   animal.name = 'chinchilla'
@@ -56,6 +72,14 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   wheelOpening.name = 'chinchilla-wheel-opening'
   wheelOpening.position.set(chinchillaWheel.x, chinchillaWheel.y, chinchillaWheel.z + chinchillaWheel.treadWidth / 2)
   cage.add(wheelOpening)
+  const wheelOutline = new THREE.Mesh(new THREE.RingGeometry(chinchillaWheel.radius - 0.026, chinchillaWheel.radius + 0.004, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffbc61, side: THREE.DoubleSide, toneMapped: false }))
+  wheelOutline.position.copy(wheelOpening.position)
+  wheelOutline.position.z += 0.007
+  wheelOutline.visible = false
+  wheelOutline.raycast = () => {}
+  outlines.set('wheel', wheelOutline)
+  cage.add(wheelOutline)
   const cameraLocal = new THREE.Vector3()
 
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.63, 0.51), new THREE.ShaderMaterial({
@@ -99,10 +123,13 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   }
 
   function pick(raycaster: THREE.Raycaster): ChinchillaTarget | null {
-    const hit = raycaster.intersectObjects(targets)[0]
-    if (!hit) return null
+    const hits = raycaster.intersectObjects(targets)
+    // The open wheel can be selected through its center, but the invisible disk
+    // should never cover a visible wooden board.
+    const hit = hits.find((intersection) => intersection.object !== wheelOpening)
+    if (!hit) return hits.length ? 'wheel' : null
     if (hit.object === body) return 'chinchilla'
-    if (hit.object === wheelOpening || wheel?.getObjectById(hit.object.id)) return 'wheel'
+    if (wheel?.getObjectById(hit.object.id)) return 'wheel'
     return boards.get(hit.object) ?? null
   }
 
@@ -112,17 +139,21 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     behavior.approach(board, Math.atan2(cameraLocal.x - landing.x, cameraLocal.z - landing.z))
   }
 
+  function highlight(target: ChinchillaTarget | null) {
+    for (const [name, outline] of outlines) outline.visible = name === target
+  }
+
   function tap(target: ChinchillaTarget, double: boolean, cameraPosition: THREE.Vector3) {
     if (target === 'wheel') {
       if (double) behavior.cue('wheel')
-    } else if (!double) behavior.avoid(target === 'chinchilla' ? undefined : target)
-    else if (target === 'chinchilla') behavior.descend()
-    else approach(target, cameraPosition)
+    } else if (isChinchillaBoard(target)) approach(target, cameraPosition)
+    else if (double) behavior.descend()
+    else behavior.avoid()
   }
 
   const initialFrame = update(0)
   return {
-    cage, animal, model, bounds, shelves, initialFrame, update, pick, approach, tap,
+    cage, animal, model, bounds, shelves, initialFrame, update, pick, approach, tap, highlight,
     avoid: behavior.avoid, cue: behavior.cue, setReducedMotion: behavior.setReducedMotion,
     hasMovement: behavior.hasMovement,
   }

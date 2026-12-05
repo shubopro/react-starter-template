@@ -83,6 +83,13 @@ function bodyFleece(position: Dimensions, size: Dimensions): FleeceColor {
 
 const faceCenter: Dimensions = [0, 0.123, 0.1275]
 const faceSize: Dimensions = [0.094, 0.086, 0.1435]
+const muzzleStart = 0.158
+const muzzleScale = 2 / 3
+
+function muzzleForward(z: number) {
+  return z - (1 - muzzleScale) * (z - muzzleStart) * smooth(z, muzzleStart, 0.186)
+}
+
 const faceSections = [
   [-0.016, 0, 0.129, 0.129], [0.003, 0.054, 0.086, 0.182], [0.036, 0.089, 0.055, 0.205],
   [0.075, 0.095, 0.045, 0.208], [0.112, 0.084, 0.051, 0.197], [0.137, 0.069, 0.055, 0.179],
@@ -118,7 +125,8 @@ function faceContour(x: number, y: number, z: number): Dimensions {
   // The same section carries the cheeks, brow and tapered muzzle all the way to the nose.
   const height = 0.5 * (low + high) + 0.5 * (high - low) * y / across
   const eyeSocket = 1 + 0.075 * fleckBand(forward, 0.147, 0.023) * fleckBand(height, 0.144, 0.026)
-  return [x * width * eyeSocket / (faceSize[0] * across), (height - faceCenter[1]) / faceSize[1], z]
+  return [x * width * eyeSocket / (faceSize[0] * across), (height - faceCenter[1]) / faceSize[1],
+    (muzzleForward(forward) - faceCenter[2]) / faceSize[2]]
 }
 
 function faceFleece(x: number, y: number, z: number, noise: number) {
@@ -128,9 +136,9 @@ function faceFleece(x: number, y: number, z: number, noise: number) {
     * (0.22 + 0.43 * fleckBand(x, 0.26, 0.47))
   const cheek = smooth(skull, 0.04, 0.87) * smooth(Math.abs(x), 0.31, 0.77)
     * fleckBand(y, -0.34, 0.43) * (x > 0 ? 0.64 : 0.48)
-  const bridge = smooth(forward, 0.134, 0.208)
+  const bridge = smooth(forward, 0.134, muzzleForward(0.208))
   const cream = smooth(Math.abs(x), 0.085, 0.25) * fleckBand(y, -0.26 + 0.12 * Math.sin(x * 7 + z * 4), 0.55)
-    * (1 - smooth(forward, 0.250, 0.270)) * (x > 0 ? 0.81 : 0.69)
+    * (1 - smooth(forward, muzzleForward(0.250), muzzleForward(0.270))) * (x > 0 ? 0.81 : 0.69)
   return fleeceTone(THREE.MathUtils.lerp(0.15 + Math.max(forehead, cheek), 0.085 + cream, bridge)
     + 0.075 * Math.sin(12 * x - 6 * skull + 8 * y), noise)
 }
@@ -147,6 +155,16 @@ function earColor(x: number, y: number, z: number, noise: number) {
   const wave = x + 0.12 * Math.sin(y * 4.1 + z * 2.4)
   const streak = smooth(z, 0.34, 0.83) * fleckBand(wave, 0.37, 0.11) * fleckBand(y, -0.34, 0.48)
   return fleeceTone(0.08 + edge * 0.38 + streak * 0.36, noise * 0.84)
+}
+
+function hangingEar(side: number): FleeceProfile {
+  return (x, y, z) => {
+    const down = (1 - y) / 2
+    const width = 0.54 + 0.59 * smooth(down, 0.16, 0.73)
+    const sweep = 0.19 * smooth(down, 0.24, 0.85) - 0.22 * (1 - smooth(down, 0, 0.45))
+    const forward = 0.11 * smooth(down, 0.36, 0.92) - 0.07 * Math.sin(Math.PI * down)
+    return [x * width + side * sweep, y, z * (0.74 + 0.27 * smooth(down, 0.17, 0.68)) + forward]
+  }
 }
 
 export function createMinnieModel(): {
@@ -282,12 +300,11 @@ export function createMinnieModel(): {
   buckle.add(fitting)
 
   const ears = [-1, 1].map((side, index) => {
-    const ear = pivot(head, side * (side > 0 ? 0.083 : 0.079), 0.142, 0.057)
+    const ear = pivot(head, side * (side > 0 ? 0.075 : 0.071), 0.142, 0.057)
+    ear.name = side < 0 ? 'Left hanging ear' : 'Right hanging ear'
     ear.rotation.z = side * 0.09
-    volumeWithFleece(ear, [side * 0.026, -0.062, -0.012], [0.035, 0.081, 0.046], dark,
-      0.015, 71 + index * 71, earColor)
-    volumeWithFleece(ear, [side * 0.022, -0.116, -0.005], [0.030, 0.043, 0.038], dark,
-      0.012, 577 + index * 19, earColor)
+    volumeWithFleece(ear, [side * 0.021, -0.078, -0.009], [0.041, 0.090, 0.046], dark,
+      0.014, 71 + index * 71, earColor, undefined, hangingEar(side))
     return ear
   })
 
@@ -327,25 +344,34 @@ export function createMinnieModel(): {
   noseGeometry.computeVertexNormals()
   const nosePad = new THREE.Mesh(noseGeometry, nose)
   nosePad.name = 'Tapered nose pad'
-  nosePad.position.set(0, 0.110, 0.264)
-  nosePad.scale.set(0.030, 0.018, 0.020)
+  nosePad.position.set(0, 0.110, muzzleForward(0.264))
+  nosePad.scale.set(0.030, 0.018, 0.020 * muzzleScale)
   nosePad.castShadow = nosePad.receiveShadow = true
   head.add(nosePad)
   for (const side of [-1, 1]) {
-    const nostril = volume(head, [side * 0.014, 0.110, 0.281], [0.007, 0.004, 0.0018], eyePupil)
+    const nostril = volume(head, [side * 0.014, 0.110, muzzleForward(0.281)], [0.007, 0.004, 0.0018 * muzzleScale], eyePupil)
     nostril.rotation.y = side * 0.29
   }
-  volume(head, [-0.010, 0.122, 0.277], [0.0054, 0.0016, 0.0015], noseShine)
+  volume(head, [-0.010, 0.122, muzzleForward(0.277)], [0.0054, 0.0016, 0.0015 * muzzleScale], noseShine)
 
-  const jaw = pivot(head, 0, 0.079, 0.146)
+  const jawHingeZ = 0.146
+  const jaw = pivot(head, 0, 0.079, jawHingeZ)
   jaw.name = 'Hinged lower jaw'
-  volume(jaw, [0, 0.002, 0.059], [0.031, 0.0055, 0.058], mouth)
-  volumeWithFleece(jaw, [0, -0.0055, 0.061], [0.0325, 0.0120, 0.059], muzzle, 0.007, 933,
+  const mouthBack = muzzleForward(jawHingeZ + 0.001) - jawHingeZ
+  const mouthFront = muzzleForward(jawHingeZ + 0.117) - jawHingeZ
+  volume(jaw, [0, 0.002, (mouthBack + mouthFront) / 2], [0.031, 0.0055, (mouthFront - mouthBack) / 2], mouth)
+  const jawCenter = 0.061
+  const jawDepth = 0.059
+  const jawShortCenter = muzzleForward(jawHingeZ + jawCenter) - jawHingeZ
+  volumeWithFleece(jaw, [0, -0.0055, jawShortCenter], [0.0325, 0.0120, jawDepth], muzzle, 0.007, 933,
     (x, y, z, noise) => fleeceTone(0.07 + 0.43 * smooth(Math.abs(x), 0.28, 0.82) * smooth(y, -0.75, 0.49)
       * (1 - smooth(z, 0.21, 0.92)), noise), undefined, (x, y, z) => [x * (1 - 0.19 * smooth(z, 0.12, 0.82)),
-      y + 0.24 * (1 - smooth(z, -0.66, 0.25)) + 0.15 * smooth(z, 0.14, 0.86), z], 'muzzle')
-  const tongueRest = 0.104
-  const tongue = volume(jaw, [0, 0.009, tongueRest], [0.021, 0.006, 0.034], tongueMaterial)
+      y + 0.24 * (1 - smooth(z, -0.66, 0.25)) + 0.15 * smooth(z, 0.14, 0.86),
+      (muzzleForward(jawHingeZ + jawCenter + z * jawDepth) - jawHingeZ - jawShortCenter) / jawDepth], 'muzzle')
+  const tongueFullRest = 0.104
+  const tongueRest = muzzleForward(jawHingeZ + tongueFullRest) - jawHingeZ
+  const tongueDepth = 0.034
+  const tongue = volume(jaw, [0, 0.009, tongueRest], [0.021, 0.006, tongueDepth * muzzleScale], tongueMaterial)
   tongue.visible = false
 
   const pawRest = 0.024
@@ -400,6 +426,7 @@ export function createMinnieModel(): {
 
   const target = new THREE.Vector3()
   const bodyInverse = new THREE.Quaternion()
+  const mealReach = new THREE.Vector3()
 
   function levelFoot(leg: typeof legs[number]) {
     leg.foot.quaternion.copy(body.quaternion).multiply(leg.hip.quaternion)
@@ -484,7 +511,8 @@ export function createMinnieModel(): {
     head.rotation.set(0.024 * Math.sin(seconds * 2.1), 0.050 * Math.sin(seconds * 0.8), 0)
     jaw.rotation.x = 0
     tongue.visible = false
-    tongue.position.z = tongueRest
+    tongue.position.set(0, 0.009, tongueRest)
+    tongue.scale.z = tongueDepth * muzzleScale
     tail.rotation.set(0.036 * Math.sin(seconds * 5.1), 0.19 * Math.sin(seconds * 5.7), 0)
     for (const [index, ear] of ears.entries()) {
       const side = index === 0 ? -1 : 1
@@ -599,8 +627,21 @@ export function createMinnieModel(): {
       head.rotation.x = 1.049 * active + (drinking ? 0.018 : 0.034) * beat * feeding
       head.rotation.y *= 1 - active
       jaw.rotation.x = (drinking ? 0.066 + 0.091 * beat : 0.05 + 0.19 * beat) * feeding
+      const contact = drinking ? 0.284 : jawHingeZ + jawCenter + jawDepth
+      const compensation = (contact - muzzleForward(contact)) * smooth(active, 0.36, 1) * reach
+      mealReach.set(0, 0, compensation).applyQuaternion(head.quaternion)
+      head.position.add(mealReach)
+      neck.position.z -= compensation
+      collar.position.z -= compensation
       tongue.visible = drinking && feeding > 0.7 && beat > 0.46
-      tongue.position.z += 0.048 * beat * feeding
+      if (drinking) {
+        const extension = 0.048 * beat * feeding
+        // Follow the established water contact while the shorter muzzle reaches for the bowl.
+        tongue.position.y -= compensation * Math.sin(jaw.rotation.x) * feeding
+        tongue.position.z = THREE.MathUtils.lerp(tongueRest,
+          tongueFullRest - compensation * Math.cos(jaw.rotation.x), feeding) + extension
+        tongue.scale.z = THREE.MathUtils.lerp(tongueDepth * muzzleScale, tongueDepth, feeding)
+      }
       foreReach = 0.028 * reach
     }
 

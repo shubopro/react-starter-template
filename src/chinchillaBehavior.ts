@@ -116,23 +116,25 @@ const wheelClearancePoints = [
 interface HopProfile {
   low: readonly [x: number, z: number]
   high: readonly [x: number, z: number]
-  power: number
+  crossing: number
+  direct: number
   crest: number
   lift: number
+  rise: number
 }
 
 const boardHops: Record<'floor' | 'lower' | 'middle', { up: HopProfile; down: HopProfile }> = {
   floor: {
-    up: { low: [-0.02763, 0.23009], high: [-0.23664, -0.11857], power: 1.65477, crest: 0.63684, lift: 0.04319 },
-    down: { low: [0.02633, 0.19172], high: [-0.27764, -0.16348], power: 1.34764, crest: 0.59434, lift: 0.04538 },
+    up: { low: [-0.0183, 0.2425], high: [-0.3307, -0.1201], crossing: 0.975, direct: 0.50, crest: 0.546, lift: 0.0694, rise: 2.556 },
+    down: { low: [0.0263, 0.1917], high: [-0.2776, -0.1635], crossing: 1.306, direct: 0.078, crest: 0.500, lift: 0.0348, rise: 2.701 },
   },
   lower: {
-    up: { low: [-0.300, -0.075], high: [0.275, -0.075], power: 1.40, crest: 0.70, lift: 0.031 },
-    down: { low: [-0.371, -0.090], high: [0.280, -0.068], power: 1.55, crest: 0.65, lift: 0.022 },
+    up: { low: [-0.3034, -0.1218], high: [0.3399, -0.1443], crossing: 0.884, direct: 0.793, crest: 0.572, lift: 0.0807, rise: 2.036 },
+    down: { low: [-0.3770, -0.1600], high: [0.2556, -0.1581], crossing: 1.265, direct: 0.716, crest: 0.544, lift: 0.0846, rise: 2.210 },
   },
   middle: {
-    up: { low: [0.303, -0.075], high: [-0.247, -0.075], power: 2.25, crest: 0.73, lift: 0.014 },
-    down: { low: [0.30310, -0.03259], high: [-0.21072, -0.06002], power: 2.01053, crest: 0.55195, lift: 0.02775 },
+    up: { low: [0.3277, -0.1148], high: [-0.1948, -0.0534], crossing: 0.874, direct: 0.251, crest: 0.585, lift: 0.0395, rise: 2.226 },
+    down: { low: [0.3376, -0.0687], high: [-0.1928, -0.0572], crossing: 1.520, direct: 0.296, crest: 0.598, lift: 0.0399, rise: 2.814 },
   },
 }
 
@@ -178,23 +180,23 @@ export function createChinchillaBehavior(
   }
 
   function boardJump(low: Position, high: Position, landOn: ChinchillaBoard, up: boolean, profile: HopProfile, lowBoard: ChinchillaBoard) {
-    const { power, crest, lift } = profile
+    const { crossing, direct, crest, lift, rise } = profile
     const apex = high.y + lift
     jump((progress) => {
       const t = up ? progress : 1 - progress
-      const eased = ease(t ** power)
-      const cross = lowBoard === 'floor' ? 0.94 * eased + 0.06 * ease(t) : eased
+      // The forward component starts at takeoff. The small ease bias leaves room at the board edges.
+      const cross = lerp(ease(t ** crossing), t, direct)
       const fall = Math.max(0, (t - crest) / (1 - crest))
       const y = t <= crest
-        ? apex - (apex - low.y) * (1 - t / crest) ** 3
-        : apex - lift * fall ** 2 * ease(Math.min(1, fall / 0.20))
+        ? apex - (apex - low.y) * (1 - t / crest) ** rise
+        : apex - lift * fall ** 2
       return {
         x: lerp(low.x, high.x, cross),
         y,
         z: lerp(low.z, high.z, cross),
         yaw: low.yaw,
       }
-    }, up ? 1 : -1, lowBoard === 'floor' ? 0.91 : 0.74, landOn)
+    }, up ? 1 : -1, lowBoard === 'floor' ? 0.73 : 0.62, landOn)
   }
 
   function stage(to: Position, pose: ChinchillaPose = 'crouch', duration = 0.36) {
