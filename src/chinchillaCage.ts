@@ -8,7 +8,7 @@ export const chinchillaWheel = {
 	treadRadius: 0.316,
 	treadWidth: 0.350,
 	footY: 0.476,
-	strideZ: -0.196,
+	strideZ: -0.151,
 };
 
 function addMesh(parent: THREE.Group, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) {

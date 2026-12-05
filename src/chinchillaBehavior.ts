@@ -1,3 +1,4 @@
+import { chinchillaWheel } from './chinchillaCage'
 import type { ChinchillaPose } from './chinchillaPose'
 
 export interface ChinchillaShelf {
@@ -68,7 +69,9 @@ const boardingOrder: readonly Location[] = ['wheel', 'floor', 'lower', 'middle',
 const boardBelow: Record<Location, ChinchillaBoard> = {
   wheel: 'floor', floor: 'floor', lower: 'floor', middle: 'lower', upper: 'middle',
 }
-const wheel = { x: 0.286, y: 0.476, z: -0.196, yaw: Math.PI / 2 }
+const wheel = { x: chinchillaWheel.x, y: chinchillaWheel.footY, z: chinchillaWheel.strideZ, yaw: -Math.PI / 2 }
+// At the bottom of the wheel, the tread moves against the animal's heading.
+const wheelTreadSpeed = -Math.sign(Math.sin(wheel.yaw)) * 2.85
 const defaultFloor: ChinchillaShelf = { x: 0, y: 0.4125, z: 0, width: 1.25, depth: 0.805 }
 const ambientCues: readonly Cue[] = [
   'sit', 'look', 'stretch', 'stand', 'sniff', 'play', 'hop', 'eat', 'drink', 'wheel', 'look', 'groom', 'run', 'sleep',
@@ -354,19 +357,29 @@ export function createChinchillaBehavior(
     if (!next) return
 
     if (location === 'wheel' || next === 'wheel') {
-      const door = { x: floor.x + 0.025, y: floor.y, z: floor.z + 0.164, yaw: wheel.yaw }
+      const boarding = next === 'wheel'
+      const door = { x: floor.x + 0.025, y: floor.y, z: floor.z + 0.164, yaw: -wheel.yaw }
       const rise = { ...door, y: wheel.y + 0.032, z: floor.z + 0.106 }
       const entry = { ...rise, x: wheel.x }
       const justInside = { ...wheel, y: entry.y }
-      if (next === 'wheel') {
+      const passage: Step = {
+        pose: 'hop', duration: 0.45,
+        path: (progress) => {
+          const t = boarding ? progress : 1 - progress
+          // Face the opening during the turn so the tail clears the front of the cage.
+          const turn = ease(Math.max(0, Math.min(1, (t - 0.15) / 0.60)))
+          return { ...entry, z: lerp(entry.z, justInside.z, ease(t)), yaw: lerp(entry.yaw, wheel.yaw, turn) }
+        },
+      }
+      if (boarding) {
         stage(door, 'run', 0.39)
         stage(rise, 'hop', 0.20)
         stage(entry, 'hop', 0.31)
-        stage(justInside, 'hop', 0.33)
+        steps.push(passage)
         move(wheel, 'crouch', 0.16, 'wheel')
       } else {
         stage(justInside, 'crouch', 0.16)
-        stage(entry, 'hop', 0.33)
+        steps.push(passage)
         stage(rise, 'hop', 0.31)
         move(door, 'hop', 0.24, 'floor')
       }
@@ -583,7 +596,7 @@ export function createChinchillaBehavior(
         frame.y = lerp(from.y, step.to.y, mix)
         frame.yaw = from.yaw + wrap(step.to.yaw - from.yaw) * mix
       }
-      frame.wheelSpeed = step.spin ? -2.85 * Math.min(1, active.elapsed / 0.22, (step.duration - active.elapsed) / 0.22) : 0
+      frame.wheelSpeed = step.spin ? wheelTreadSpeed * Math.min(1, active.elapsed / 0.22, (step.duration - active.elapsed) / 0.22) : 0
       if (progress < 1) break
       if (step.landOn) location = step.landOn
       active = undefined
