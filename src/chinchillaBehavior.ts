@@ -16,6 +16,17 @@ export interface ChinchillaJump {
   direction: -1 | 0 | 1
 }
 
+export interface ChinchillaTurn {
+  progress: number
+  angle: number
+}
+
+export interface ChinchillaShuffle {
+  progress: number
+  x: number
+  z: number
+}
+
 export interface ChinchillaBehaviorFrame {
   pose: ChinchillaPose
   previousPose: ChinchillaPose
@@ -28,13 +39,15 @@ export interface ChinchillaBehaviorFrame {
   wheelSpeed: number
   onWheel: boolean
   jump?: ChinchillaJump
+  turn?: ChinchillaTurn
+  shuffle?: ChinchillaShuffle
 }
 
 type Location = ChinchillaBoard | 'wheel'
-type Cue = ChinchillaPose | 'wheel'
+type Cue = ChinchillaPose | 'wheel' | 'look'
 type Position = Pick<ChinchillaBehaviorFrame, 'x' | 'y' | 'z' | 'yaw'>
 type Request = { kind: 'cue'; cue: Cue }
-  | { kind: 'approach'; board: ChinchillaBoard; yaw: number }
+  | { kind: 'approach'; board: ChinchillaBoard; yaw?: number }
   | { kind: 'avoid'; board?: ChinchillaBoard }
   | { kind: 'descend' }
 
@@ -47,6 +60,8 @@ interface Step {
   path?: (progress: number) => Position
   interruptible?: boolean
   jump?: Omit<ChinchillaJump, 'progress'>
+  turn?: number
+  shuffle?: boolean
 }
 
 const boardingOrder: readonly Location[] = ['wheel', 'floor', 'lower', 'middle', 'upper']
@@ -56,46 +71,59 @@ const boardBelow: Record<Location, ChinchillaBoard> = {
 const wheel = { x: 0.286, y: 0.476, z: -0.196, yaw: Math.PI / 2 }
 const defaultFloor: ChinchillaShelf = { x: 0, y: 0.4125, z: 0, width: 1.25, depth: 0.805 }
 const ambientCues: readonly Cue[] = [
-  'sit', 'stretch', 'stand', 'sniff', 'play', 'hop', 'eat', 'drink', 'wheel', 'groom', 'run', 'sleep',
+  'sit', 'look', 'stretch', 'stand', 'sniff', 'play', 'hop', 'eat', 'drink', 'wheel', 'look', 'groom', 'run', 'sleep',
 ]
 const middleBoardCues: readonly ChinchillaPose[] = ['sit', 'stand', 'stretch', 'sleep', 'groom', 'wipe']
 
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const ease = (t: number) => t * t * (3 - 2 * t)
-const unit = (t: number) => Math.max(0, Math.min(1, t))
 
-// The animal's outline in cage units, including its long, left-swept tail.
-const turningOutline = [
-  [0, 0.264], [-0.158, 0.20], [0.157, 0.20], [-0.156, -0.10], [0.156, -0.10],
-  [-0.244, -0.278], [-0.155, -0.365], [0, -0.205],
+// Cage-space outlines of the crouching trunk, the turning tail, and the planted soles.
+const groundOutline = [
+  [-0.147, 0.255], [0.115, 0.255], [0.160, 0.206], [0.165, -0.029],
+  [0.113, -0.194], [-0.150, -0.352], [-0.177, -0.356], [-0.223, -0.337], [-0.239, -0.298],
+] as const
+const turnOutline = [
+  [-0.121, 0.281], [0.122, 0.277], [0.183, 0.230], [0.178, -0.039], [0.125, -0.203],
+  [-0.095, -0.367], [-0.139, -0.385], [-0.202, -0.380], [-0.255, -0.322], [-0.268, -0.261], [-0.182, 0.234],
+] as const
+const soleOutline = [
+  [-0.026, 0.140], [0.046, 0.120], [0.084, -0.060], [0.082, -0.087],
+  [0.065, -0.110], [-0.065, -0.110], [-0.082, -0.087], [-0.084, -0.060], [-0.036, 0.136],
+] as const
+const wheelClearancePoints = [
+  [-0.002, 0.068, 0.208], [0.044, 0.073, 0.197], [-0.045, 0.074, 0.197],
+  [-0.013, 0.124, 0.195], [0.074, 0.122, 0.175], [-0.073, 0.122, 0.175],
+  [-0.023, 0.164, 0.177], [0.061, 0.165, 0.162], [-0.060, 0.164, 0.162],
+  [-0.008, 0.039, 0.193], [0.020, 0.040, 0.188], [-0.021, 0.040, 0.188],
+  [-0.136, 0.104, -0.369], [-0.180, 0.109, -0.378], [-0.197, 0.118, -0.373],
+  [-0.133, 0.079, -0.358], [-0.171, 0.080, -0.342], [-0.176, 0.078, -0.328],
+  [-0.093, 0.123, -0.338], [-0.121, 0.122, -0.360], [-0.205, 0.135, -0.369],
+  [-0.220, 0.144, -0.354], [-0.132, 0.163, -0.349], [-0.172, 0.162, -0.362],
 ] as const
 
-function facingOnBoard(place: Position, yaw: number, from: number) {
-  function fits(angle: number) {
-    const sin = Math.sin(angle)
-    const cos = Math.cos(angle)
-    return turningOutline.every(([x, z]) => {
-      const side = place.x + x * cos + z * sin
-      const depth = place.z - x * sin + z * cos
-      return Math.abs(side) < 0.642 && depth > -0.421 && depth < 0.463
-    })
-  }
+interface HopProfile {
+  low: readonly [x: number, z: number]
+  high: readonly [x: number, z: number]
+  power: number
+  crest: number
+  lift: number
+}
 
-  function reachable(angle: number) {
-    const turn = wrap(angle - from)
-    const slices = Math.max(1, Math.ceil(Math.abs(turn) / 0.13))
-    for (let part = 1; part <= slices; part++) {
-      if (!fits(from + turn * part / slices)) return false
-    }
-    return true
-  }
-
-  for (let offset = 0; offset <= Math.PI; offset += 0.10) {
-    if (reachable(yaw + offset)) return yaw + offset
-    if (offset && reachable(yaw - offset)) return yaw - offset
-  }
-  return from
+const boardHops: Record<'floor' | 'lower' | 'middle', { up: HopProfile; down: HopProfile }> = {
+  floor: {
+    up: { low: [-0.02763, 0.24009], high: [-0.23664, -0.11857], power: 1.65477, crest: 0.63684, lift: 0.04319 },
+    down: { low: [0.02633, 0.19172], high: [-0.27764, -0.16348], power: 1.34764, crest: 0.59434, lift: 0.04538 },
+  },
+  lower: {
+    up: { low: [-0.300, -0.075], high: [0.275, -0.075], power: 1.40, crest: 0.70, lift: 0.031 },
+    down: { low: [-0.371, -0.090], high: [0.280, -0.068], power: 1.55, crest: 0.65, lift: 0.022 },
+  },
+  middle: {
+    up: { low: [0.303, -0.075], high: [-0.247, -0.075], power: 2.25, crest: 0.73, lift: 0.014 },
+    down: { low: [0.30310, -0.03259], high: [-0.21072, -0.06002], power: 2.01053, crest: 0.55195, lift: 0.02775 },
+  },
 }
 
 export function createChinchillaBehavior(
@@ -139,32 +167,171 @@ export function createChinchillaBehavior(
     )
   }
 
-  function boardJump(low: Position, high: Position, landOn: ChinchillaBoard, up: boolean, front: boolean, lift: number) {
+  function boardJump(low: Position, high: Position, landOn: ChinchillaBoard, up: boolean, profile: HopProfile, lowBoard: ChinchillaBoard) {
+    const { power, crest, lift } = profile
     const apex = high.y + lift
-    const crest = front ? 0.66 : 0.73
-    const facing = (high.x - low.x) * (up ? 1 : -1) > 0 ? 0.48 : 0.08
     jump((progress) => {
       const t = up ? progress : 1 - progress
-      // Build height early near the board edge, with continuous lateral motion through the crest.
-      const cross = ease(t ** (front ? 2.32 : 1.64))
+      const eased = ease(t ** power)
+      const cross = lowBoard === 'floor' ? 0.94 * eased + 0.06 * ease(t) : eased
       const y = t <= crest
         ? apex - (apex - low.y) * (1 - t / crest) ** 3
         : apex - lift * ((t - crest) / (1 - crest)) ** 2
-      const curve = Math.sin(Math.PI * t) ** 2
-      const yaw = front
-        ? low.yaw + wrap(high.yaw - low.yaw) * ease(unit((t - 0.27) / 0.50))
-        : lerp(low.yaw, facing, curve)
       return {
-        x: lerp(low.x, high.x, cross) - (front ? 0.012 * curve : 0),
+        x: lerp(low.x, high.x, cross),
         y,
-        z: lerp(low.z, high.z, cross) + curve * (front ? -0.003 : 0.036),
-        yaw,
+        z: lerp(low.z, high.z, cross),
+        yaw: low.yaw,
       }
-    }, up ? 1 : -1, front ? 0.91 : 0.74, landOn)
+    }, up ? 1 : -1, lowBoard === 'floor' ? 0.91 : 0.74, landOn)
   }
 
   function stage(to: Position, pose: ChinchillaPose = 'crouch', duration = 0.36) {
     move(to, pose, duration)
+  }
+
+  function fitsOnDeck(place: Position, board: ChinchillaBoard, yaw: number, turning = false) {
+    const shelf = board === 'floor' ? floor : shelves[board]
+    const sin = Math.sin(yaw)
+    const cos = Math.cos(yaw)
+    for (const [x, z] of turning ? turnOutline : groundOutline) {
+      const side = place.x + x * cos + z * sin
+      const depth = place.z - x * sin + z * cos
+      if (Math.abs(side) > (Math.abs(depth) > 0.42 ? 0.648 : 0.667) || depth < -0.446 || depth > 0.470) return false
+    }
+    return soleOutline.every(([x, z]) =>
+      Math.abs(place.x + x * cos + z * sin - shelf.x) <= shelf.width / 2 - 0.002
+      && Math.abs(place.z - x * sin + z * cos - shelf.z) <= shelf.depth / 2 - 0.002,
+    )
+  }
+
+  function wheelOverlap(place: Position, board: ChinchillaBoard, yaw: number) {
+    if (board !== 'floor' && board !== 'lower') return 0
+    const sin = Math.sin(yaw)
+    const cos = Math.cos(yaw)
+    let overlap = 0
+    for (const [x, y, z] of wheelClearancePoints) {
+      const side = place.x + x * cos + z * sin
+      const depth = place.z - x * sin + z * cos
+      if (depth <= -0.406 || depth >= -0.050) continue
+      const radius = Math.hypot(side - wheel.x, place.y + y - 0.790)
+      overlap = Math.max(overlap, Math.min(radius - 0.315, 0.345 - radius, -0.050 - depth))
+    }
+    return overlap
+  }
+
+  function pivotAngle(place: Position, board: ChinchillaBoard, from: number, to: number) {
+    const shortest = wrap(to - from)
+    if (Math.abs(shortest) < 0.008) return { angle: 0, risk: 0 }
+    let best: { angle: number; risk: number } | undefined
+    for (const angle of [shortest, shortest - Math.sign(shortest) * Math.PI * 2]) {
+      const segments = Math.ceil(Math.abs(angle) / 0.10)
+      let clear = true
+      let risk = 0
+      for (let part = 1; part < segments; part++) {
+        const yaw = from + angle * part / segments
+        if (!fitsOnDeck(place, board, yaw, true)) {
+          clear = false
+          break
+        }
+        risk = Math.max(risk, wheelOverlap(place, board, yaw))
+      }
+      if (clear && (!best || Math.abs(angle) * 0.18 + risk * 80 < Math.abs(best.angle) * 0.18 + best.risk * 80)) {
+        best = { angle, risk }
+      }
+    }
+    return best
+  }
+
+  function groundPlan(board: ChinchillaBoard, to: Position) {
+    const from = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
+    const shelf = board === 'floor' ? floor : shelves[board]
+    const distance = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.z - b.z)
+    const candidates = [from, to]
+    // Small grounded adjustments make room for the sweep of the tail and keep the feet over wood.
+    const centerX = board === 'floor' ? -0.24 : shelf.x > 0 ? 0.25 : -0.26
+    for (const dx of [0, -0.035, 0.035, -0.075, 0.075, -0.115, 0.115, -0.155, 0.155]) {
+      const zs = board === 'floor' ? [0.18, 0.23, 0.14, 0.075, 0.02, -0.035] : [-0.075, -0.11, -0.045, -0.14, -0.015, 0.015]
+      for (const z of zs) candidates.push({ x: centerX + dx, y: shelf.y, z, yaw: from.yaw })
+    }
+    candidates.sort((a, b) => distance(from, a) + distance(a, to) - distance(from, b) - distance(b, to))
+    const check = (place: Position, yaw: number) => fitsOnDeck(place, board, yaw)
+    const shuffleRisk = (a: Position, b: Position, yaw: number) => {
+      if (board !== 'floor' && board !== 'lower') return 0
+      let risk = 0
+      for (let i = 1; i < 8; i++) {
+        const place = { x: lerp(a.x, b.x, i / 8), z: lerp(a.z, b.z, i / 8), y: a.y, yaw }
+        risk = Math.max(risk, wheelOverlap(place, board, yaw))
+      }
+      return risk
+    }
+    const starts = candidates.filter((place) => check(place, from.yaw))
+      .map((place) => ({ place, risk: shuffleRisk(from, place, from.yaw) }))
+    const ends = candidates.filter((place) => check(place, to.yaw))
+      .map((place) => ({ place, risk: shuffleRisk(place, to, to.yaw) }))
+    if (!check(to, to.yaw)) return undefined
+    let best: { place: Position; yaw: number; angle: number }[] | undefined
+    let bestCost = Infinity
+    let bestRisk = Infinity
+    for (const start of starts) {
+      const { place } = start
+      const end = ends.find((entry) => entry.place === place)
+      if (!end) continue
+      const pivot = pivotAngle(place, board, from.yaw, to.yaw)
+      if (!pivot) continue
+      const risk = Math.max(start.risk, pivot.risk, end.risk)
+      const cost = 1.7 * (distance(from, place) + distance(place, to)) + 0.18 * Math.abs(pivot.angle) + risk * 80
+      if (cost < bestCost) {
+        best = [{ place, yaw: to.yaw, angle: pivot.angle }]
+        bestCost = cost
+        bestRisk = risk
+      }
+    }
+    if (best && bestRisk < 0.002) return best
+    for (const yaw of [0.36, Math.PI / 2, -Math.PI / 2, Math.PI, 0.78, -0.78, 2.35, -2.35]) {
+      const finish = ends.filter(({ place }) => check(place, yaw))
+        .map(({ place, risk }) => ({ place, risk, pivot: pivotAngle(place, board, yaw, to.yaw) }))
+      for (const { place: first, risk: startRisk } of starts) {
+        if (!check(first, yaw)) continue
+        const initial = pivotAngle(first, board, from.yaw, yaw)
+        if (!initial) continue
+        const startCost = 1.7 * distance(from, first) + 0.18 * Math.abs(initial.angle)
+        for (const { place: second, risk: endRisk, pivot } of finish) {
+          if (!pivot) continue
+          const cost = startCost + 1.7 * (distance(first, second) + distance(second, to)) + 0.18 * Math.abs(pivot.angle)
+          const fixedRisk = Math.max(startRisk, initial.risk, pivot.risk, endRisk)
+          if (cost + fixedRisk * 80 >= bestCost) continue
+          const risk = Math.max(fixedRisk, shuffleRisk(first, second, yaw))
+          if (cost + risk * 80 >= bestCost) continue
+          best = [{ place: first, yaw, angle: initial.angle }, { place: second, yaw: to.yaw, angle: pivot.angle }]
+          bestCost = cost + risk * 80
+        }
+      }
+    }
+    return best
+  }
+
+  function approachOnWood(board: ChinchillaBoard, target: Position) {
+    const pivots = groundPlan(board, target)
+    if (!pivots) return false
+    let current = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
+    const shuffle = (place: Position) => {
+      const gap = Math.hypot(place.x - current.x, place.z - current.z)
+      if (gap > 0.0001) {
+        steps.push({ pose: 'ground', duration: Math.min(0.64, 0.19 + gap * 1.2), to: { ...place, yaw: current.yaw }, shuffle: true })
+      }
+      current = { ...place, yaw: current.yaw }
+    }
+    for (const { place, yaw, angle } of pivots) {
+      shuffle(place)
+      if (angle) {
+        if ((steps.at(-1)?.pose ?? frame.pose) !== 'ground') steps.push({ pose: 'ground', duration: 0.16 })
+        steps.push({ pose: 'ground', duration: 0.26 + Math.abs(angle) * 0.23, turn: angle })
+      }
+      current.yaw = yaw
+    }
+    shuffle(target)
+    return true
   }
 
   function travel(destination: Location) {
@@ -193,38 +360,23 @@ export function createChinchillaBehavior(
       return
     }
 
-    if (location === 'floor' || next === 'floor') {
-      const passage = { x: floor.x - 0.277, y: floor.y, z: floor.z + 0.231, yaw: -1.48 }
-      const floorTurn = { ...passage, x: floor.x - 0.308, z: floor.z + 0.183, yaw: 0 }
-      const lowerSide = { ...perches.lower, yaw: 0.32 }
-      const up = next === 'lower'
-      if (up) {
-        stage(floorTurn, 'crouch', 0.34)
-        stage({ ...floorTurn, yaw: passage.yaw }, 'crouch', 0.28)
-        stage(passage, 'run', 0.15)
-      } else {
-        stage(lowerSide, 'crouch', 0.29)
-      }
-      boardJump(passage, lowerSide, up ? 'lower' : 'floor', up, true, 0.034)
+    const up = end > start
+    const lowBoard = up ? location : next
+    const highBoard = up ? next : location
+    if (lowBoard === 'upper' || highBoard === 'floor') return
+    const profile = boardHops[lowBoard][up ? 'up' : 'down']
+    const direction = up ? 1 : -1
+    const heading = Math.atan2(direction * (profile.high[0] - profile.low[0]), direction * (profile.high[1] - profile.low[1]))
+    const low = { x: profile.low[0], y: perches[lowBoard].y, z: profile.low[1], yaw: heading }
+    const high = { x: profile.high[0], y: perches[highBoard].y, z: profile.high[1], yaw: heading }
+    const takeoff = up ? low : high
+    if (!approachOnWood(location, takeoff)) {
+      console.warn(`No clear chinchilla takeoff from ${location} to ${next}.`)
+      request = undefined
+      hold('ground', 2)
       return
     }
-
-    const high = location === 'upper' || next === 'upper'
-    const other = high ? 'upper' : 'lower'
-    const middleEdge = { ...perches.middle, x: shelves.middle.x + 0.012, yaw: 0.32 }
-    const otherEdge = { ...perches[other], yaw: middleEdge.yaw }
-    const low = high ? middleEdge : otherEdge
-    const top = high ? otherEdge : middleEdge
-    const up = location === (high ? 'middle' : 'lower')
-    const takeoff = up ? low : top
-    if (location === 'middle' && Math.abs(wrap(frame.yaw - takeoff.yaw)) > Math.PI / 2) {
-      // Reverse the grounded viewing turn before lining up with the board edge.
-      stage(perches.middle, 'crouch', 0.36)
-    }
-    if (Math.hypot(frame.x - takeoff.x, frame.z - takeoff.z) > 1e-6 || Math.abs(wrap(frame.yaw - takeoff.yaw)) > 1e-6) {
-      stage(takeoff, 'crouch', 0.32)
-    }
-    boardJump(low, top, next, up, false, high ? 0.013 : 0.030)
+    boardJump(low, high, next, up, profile, lowBoard)
   }
 
   function runOnFloor() {
@@ -288,7 +440,7 @@ export function createChinchillaBehavior(
         return
       }
       const board = boardBelow[location]
-      request = { kind: 'approach', board, yaw: perches[board].yaw }
+      request = { kind: 'approach', board }
     }
     if (request.kind === 'avoid') {
       const avoid = request.board
@@ -297,7 +449,7 @@ export function createChinchillaBehavior(
       const adjacent = alternatives.filter((board) => Math.abs(boardingOrder.indexOf(board) - boardingOrder.indexOf(location)) <= 1)
       const refuge = adjacent.length ? adjacent : alternatives
       const next = refuge[Math.min(refuge.length - 1, Math.floor(random() * refuge.length))]
-      request = { kind: 'approach', board: next, yaw: perches[next].yaw }
+      request = { kind: 'approach', board: next }
     }
 
     if (request.kind === 'approach') {
@@ -305,9 +457,12 @@ export function createChinchillaBehavior(
         travel(request.board)
         return
       }
-      const place = perches[request.board]
-      const facing = facingOnBoard(place, request.yaw, frame.yaw)
-      stage({ ...place, yaw: facing }, 'crouch', 0.42)
+      if (request.yaw !== undefined) {
+        const perch = perches[request.board]
+        for (const offset of [0, 0.25, -0.25, 0.52, -0.52, 0.85, -0.85, 1.18, -1.18]) {
+          if (approachOnWood(request.board, { ...perch, yaw: request.yaw + offset })) break
+        }
+      }
       hold('ground', 5 + random() * 3.5)
       request = undefined
       return
@@ -315,7 +470,7 @@ export function createChinchillaBehavior(
 
     const pose = request.cue
     const required = pose === 'wheel' ? 'wheel' : pose === 'run' || pose === 'eat' || pose === 'drink' ? 'floor'
-      : middleBoardCues.includes(pose) ? 'middle'
+      : pose !== 'look' && middleBoardCues.includes(pose) ? 'middle'
         : location === 'wheel' ? 'floor' : location
     if (location !== required) {
       travel(required)
@@ -323,13 +478,19 @@ export function createChinchillaBehavior(
     }
     request = undefined
 
-    if (pose === 'run') runOnFloor()
+    if (pose === 'look' && location !== 'wheel') {
+      const sign = random() < 0.5 ? -1 : 1
+      const turn = 0.55 + random() * 1.0
+      if (!approachOnWood(location, { ...frame, yaw: frame.yaw + sign * turn })) {
+        approachOnWood(location, { ...frame, yaw: frame.yaw - sign * turn })
+      }
+    } else if (pose === 'run') runOnFloor()
     else if (pose === 'eat') eatFromBowl()
     else if (pose === 'drink') drinkFromBottle()
     else if (pose === 'wheel') {
       hold('run', 2.8 + random() * 2.2, true)
       hold('crouch', 0.42)
-      if (!reducedMotion) request = { kind: 'approach', board: 'floor', yaw: perches.floor.yaw }
+      if (!reducedMotion) request = { kind: 'approach', board: 'floor' }
     } else if (pose === 'hop') {
       const rise = location === 'upper' ? 0.013 : 0.070
       const place = { x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw }
@@ -338,7 +499,7 @@ export function createChinchillaBehavior(
       if (frame.pose !== 'sit') hold('sit', 0.34)
       hold('stretch', 2.4)
       hold('sit', 0.32)
-    } else {
+    } else if (pose !== 'look') {
       const duration = pose === 'sleep' ? 12 + random() * 7 : pose === 'sit' || pose === 'ground' ? 5
         : pose === 'groom' ? 2.9 : pose === 'crouch' || pose === 'stand' ? 2.4 : 1.65
       hold(pose, duration)
@@ -369,6 +530,8 @@ export function createChinchillaBehavior(
         if (!step) {
           frame.wheelSpeed = 0
           frame.jump = undefined
+          frame.turn = undefined
+          frame.shuffle = undefined
           break
         }
         begin(step)
@@ -382,7 +545,11 @@ export function createChinchillaBehavior(
       frame.blend = ease(Math.min(frame.phase / 0.16, 1))
       const progress = Math.min(1, active.elapsed / step.duration)
       frame.jump = step.jump ? { ...step.jump, progress } : undefined
-      if (step.path) {
+      frame.turn = step.turn === undefined ? undefined : { progress, angle: step.turn }
+      frame.shuffle = undefined
+      if (step.turn !== undefined) {
+        frame.yaw = from.yaw + step.turn * ease(progress)
+      } else if (step.path) {
         const point = step.path(progress)
         frame.x = point.x
         frame.y = point.y
@@ -390,6 +557,13 @@ export function createChinchillaBehavior(
         frame.yaw = point.yaw
       } else if (step.to) {
         const mix = ease(progress)
+        if (step.shuffle) {
+          const dx = step.to.x - from.x
+          const dz = step.to.z - from.z
+          const cos = Math.cos(from.yaw)
+          const sin = Math.sin(from.yaw)
+          frame.shuffle = { progress, x: dx * cos - dz * sin, z: dx * sin + dz * cos }
+        }
         frame.x = lerp(from.x, step.to.x, mix)
         frame.z = lerp(from.z, step.to.z, mix)
         frame.y = lerp(from.y, step.to.y, mix)
@@ -410,6 +584,10 @@ export function createChinchillaBehavior(
 
   return {
     update,
+    hasMovement() {
+      return Boolean(nextRequest || request || steps.some((step) => !step.interruptible)
+        || (active && (!active.step.interruptible || frame.blend < 1)))
+    },
     cue(cue: Cue) { nextRequest = { kind: 'cue', cue } },
     descend() { nextRequest = { kind: 'descend' } },
     approach(board: ChinchillaBoard, facingYaw: number) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
-import type { ChinchillaJump } from './chinchillaBehavior'
+import type { ChinchillaJump, ChinchillaShuffle, ChinchillaTurn } from './chinchillaBehavior'
 
 export type ChinchillaPose = 'ground' | 'sit' | 'stand' | 'crouch' | 'sleep' | 'hop' | 'run' | 'play'
   | 'wipe' | 'stretch' | 'eat' | 'drink' | 'sniff' | 'groom'
@@ -8,6 +8,7 @@ export type ChinchillaPose = 'ground' | 'sit' | 'stand' | 'crouch' | 'sleep' | '
 interface PawPose {
   offset: THREE.Vector3
   pitch: number
+  yaw: number
   follow: number
 }
 
@@ -16,6 +17,7 @@ interface PoseFrame {
   roll: number
   height: number
   forward: number
+  lateral: number
   verticalScale: number
   lengthScale: number
   hockFullness: number
@@ -47,11 +49,11 @@ const seatedHeight = -0.025
 
 function frame(): PoseFrame {
   return {
-    pitch: 0, roll: 0, height: 0, forward: 0, verticalScale: 1, lengthScale: 1,
+    pitch: 0, roll: 0, height: 0, forward: 0, lateral: 0, verticalScale: 1, lengthScale: 1,
     hockFullness: 1, seat: 0, lumbar: 0, thoracic: 0,
     head: new THREE.Vector3(), headOffset: new THREE.Vector3(), tail: new THREE.Vector3(), ears: [0, 0],
     blink: 0, chew: 0, lick: 0, pellet: 0,
-    paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, follow: 0 })),
+    paws: Array.from({ length: 4 }, () => ({ offset: new THREE.Vector3(), pitch: 0, yaw: 0, follow: 0 })),
   }
 }
 
@@ -60,6 +62,7 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
   out.roll = lerp(from.roll, to.roll, blend)
   out.height = lerp(from.height, to.height, blend)
   out.forward = lerp(from.forward, to.forward, blend)
+  out.lateral = lerp(from.lateral, to.lateral, blend)
   out.verticalScale = lerp(from.verticalScale, to.verticalScale, blend)
   out.lengthScale = lerp(from.lengthScale, to.lengthScale, blend)
   out.hockFullness = lerp(from.hockFullness, to.hockFullness, blend)
@@ -77,6 +80,7 @@ function interpolate(out: PoseFrame, from: PoseFrame, to: PoseFrame, blend: numb
   for (let index = 0; index < out.paws.length; index++) {
     out.paws[index].offset.lerpVectors(from.paws[index].offset, to.paws[index].offset, blend)
     out.paws[index].pitch = lerp(from.paws[index].pitch, to.paws[index].pitch, blend)
+    out.paws[index].yaw = lerp(from.paws[index].yaw, to.paws[index].yaw, blend)
     out.paws[index].follow = lerp(from.paws[index].follow, to.paws[index].follow, blend)
   }
 }
@@ -496,6 +500,101 @@ interface Leg {
   }
 }
 
+const rightTurnOrder = [1, 2, 0, 3]
+const leftTurnOrder = [0, 3, 1, 2]
+const rightBackStepOrder = [3, 0, 2, 1]
+const leftBackStepOrder = [2, 1, 3, 0]
+
+function pawStep(progress: number, cycles: number, order: number) {
+  const interval = 0.92 / (4 * cycles)
+  const period = interval * 4
+  const first = 0.04 + interval * order
+  const cycle = Math.floor((progress - first) / period)
+  const start = first + period * cycle
+  const swing = clamp((progress - start) / (0.92 * interval), 0, 1)
+  const landing = (index: number) => {
+    if (index < 0) return 0
+    if (index >= cycles - 1) return 1
+    // Paired paws replant at the same point in the cycle so they stay apart.
+    return 0.04 + (index + 1) * period
+  }
+  return {
+    placement: lerp(landing(cycle - 1), landing(cycle), smoothstep(swing, 0, 1)),
+    lift: cycle >= 0 && cycle < cycles && swing > 0 && swing < 1 ? Math.sin(Math.PI * swing) ** 1.7 : 0,
+    swing,
+  }
+}
+
+function stepAround(out: PoseFrame, turn: ChinchillaTurn, legs: readonly Leg[]) {
+  const progress = clamp(turn.progress, 0, 1)
+  const yawProgress = smoothstep(progress, 0, 1)
+  const direction = Math.sign(turn.angle)
+  const cycles = Math.max(1, Math.ceil(Math.abs(turn.angle) / 1.12))
+  const order = direction > 0 ? rightTurnOrder : leftTurnOrder
+  const look = direction * Math.min(1, Math.abs(turn.angle) / 0.65)
+    * smoothstep(progress, 0, 0.14) * (1 - smoothstep(progress, 0.72, 1))
+  out.head.y += 0.16 * look
+  out.tail.y -= 0.12 * look
+  out.ears[0] -= 0.040 * look
+  out.ears[1] += 0.040 * look
+
+  for (let step = 0; step < order.length; step++) {
+    const index = order[step]
+    const front = index < 2
+    const side = index % 2 === 0 ? -1 : 1
+    const paw = out.paws[index]
+    const origin = legs[index].origin
+    const { placement, lift, swing } = pawStep(yawProgress, cycles, step)
+    const angle = turn.angle * (placement - yawProgress)
+    const sine = Math.sin(angle)
+    const cosine = Math.cos(angle)
+
+    // Inverse-rotate the planted anchor so the cage-space foot stays still as the root turns.
+    paw.offset.set(origin.x * (cosine - 1) + origin.z * sine, (front ? 0.022 : 0.026) * lift,
+      origin.z * (cosine - 1) - origin.x * sine)
+    paw.follow = 0
+    paw.pitch = 0.29 * lift * (1 - 2 * swing)
+    paw.yaw = angle
+    out.lateral -= side * 0.013 * lift
+    out.forward += (front ? -0.011 : 0.009) * lift
+    out.height -= 0.004 * lift
+    out.roll += side * 0.065 * lift
+    out.pitch += (front ? -0.035 : 0.027) * lift
+  }
+}
+
+function stepAlong(out: PoseFrame, shuffle: ChinchillaShuffle) {
+  const progress = smoothstep(shuffle.progress, 0, 1)
+  const distance = Math.hypot(shuffle.x, shuffle.z)
+  const stride = lerp(0.086, 0.105, Math.abs(shuffle.z) / distance)
+  const cycles = Math.max(1, Math.ceil(distance / stride))
+  const strength = lerp(0.5, 1, clamp(distance / 0.145, 0, 1))
+  const backward = shuffle.z < -Math.abs(shuffle.x) * 0.55
+  const right = shuffle.x >= 0
+  const order = backward ? (right ? rightBackStepOrder : leftBackStepOrder)
+    : right ? rightTurnOrder : leftTurnOrder
+
+  for (let step = 0; step < order.length; step++) {
+    const index = order[step]
+    const front = index < 2
+    const side = index % 2 === 0 ? -1 : 1
+    const paw = out.paws[index]
+    const { placement, lift, swing } = pawStep(progress, cycles, step)
+    const load = strength * lift
+    // The planted paw cancels the root's translation until its next step.
+    const movement = placement - progress
+    paw.offset.set(shuffle.x * movement, (front ? 0.022 : 0.025) * load, shuffle.z * movement)
+    paw.follow = 0
+    paw.pitch = (backward ? -0.18 : 0.18) * load * (1 - 2 * swing)
+    paw.yaw = 0
+    out.lateral -= side * 0.009 * load
+    out.forward += (front ? -0.008 : 0.006) * load
+    out.height -= 0.003 * load
+    out.roll += side * 0.048 * load
+    out.pitch += (front ? -0.025 : 0.022) * load
+  }
+}
+
 function buildLegs(model: THREE.Group, parts: THREE.Mesh[]) {
   const result: Leg[] = []
   const armTemplate = parts.find(part => part.name === 'Short furred forearm')
@@ -680,7 +779,7 @@ function curvedMinimumY(samples: Float32Array, body: THREE.Matrix4, lumbar: THRE
 
 export function createChinchillaRig(model: THREE.Group): {
   apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose, blend?: number,
-    wheelRadius?: number, jump?: ChinchillaJump): void
+    wheelRadius?: number, jump?: ChinchillaJump, turn?: ChinchillaTurn, shuffle?: ChinchillaShuffle): void
 } {
   const parts = model.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh)
   const shell = parts.find(part => part.name.startsWith('Cream plush coat'))
@@ -797,6 +896,7 @@ export function createChinchillaRig(model: THREE.Group): {
     footOrigin.copy(leg.origin).applyMatrix4(posture)
     group.position.copy(leg.origin).lerp(footOrigin, wanted.follow).add(wanted.offset)
     group.quaternion.identity().slerp(orientation, wanted.follow)
+    if (wanted.yaw !== 0) group.rotateY(wanted.yaw)
     const onWheel = wheelRadius !== undefined && wheelRadius > 0
     const slope = onWheel ? Math.asin(clamp(group.position.z / wheelRadius, -0.78, 0.78)) : 0
     group.rotateX(wanted.pitch - slope)
@@ -864,7 +964,7 @@ export function createChinchillaRig(model: THREE.Group): {
   }
 
   function apply(pose: ChinchillaPose, phase: number, previousPose?: ChinchillaPose,
-    blend = 1, wheelRadius?: number, jump?: ChinchillaJump) {
+    blend = 1, wheelRadius?: number, jump?: ChinchillaJump, turn?: ChinchillaTurn, shuffle?: ChinchillaShuffle) {
     if (pose !== activePose || previousPose !== startingPose) {
       if (activePose && activePose === previousPose) interpolate(start, current, current, 0)
       else samplePose(start, previousPose ?? pose, 0, neutral)
@@ -879,11 +979,14 @@ export function createChinchillaRig(model: THREE.Group): {
     } else {
       samplePose(target, pose, phase, neutral)
       interpolate(current, start, target, clamp(blend, 0, 1))
+      if (turn && !onWheel && Math.abs(turn.angle) > 0.01) stepAround(current, turn, legs)
+      else if (shuffle && !onWheel && Math.hypot(shuffle.x, shuffle.z) > 0.004) stepAlong(current, shuffle)
     }
 
     torso.rotation.set(current.pitch, 0, current.roll)
     torso.scale.set(1, current.verticalScale, onWheel ? 0.94 : current.lengthScale)
     torso.position.copy(hip).multiply(torso.scale).applyQuaternion(torso.quaternion).negate().add(hip)
+    torso.position.x += current.lateral
     torso.position.y += current.height + (onWheel ? 0.018 : 0)
     torso.position.z += current.forward
     lumbar.rotation.x = onWheel ? 0 : current.lumbar

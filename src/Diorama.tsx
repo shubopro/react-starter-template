@@ -171,7 +171,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		let lastPondFrame = 0;
 		let lastStudioFrame = 0;
 		let lastChinchillaFrame = 0;
-		let keepChinchillaActiveUntil = 0;
+		let chinchillaResponding = false;
 		let keepMinnieActiveUntil = 0;
 		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 		chinchilla.setReducedMotion(reduceMotion.matches);
@@ -204,7 +204,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		function syncAnimation() {
 			const now = performance.now();
 			const active = !document.hidden && !contextLost
-				&& (!reduceMotion.matches || now < Math.max(keepMinnieActiveUntil, keepChinchillaActiveUntil));
+				&& (!reduceMotion.matches || chinchillaResponding || now < keepMinnieActiveUntil);
 			if (active && animationTimer === undefined) {
 				animationTimer = window.setInterval(requestDraw, 40);
 			} else if (!active && animationTimer !== undefined) {
@@ -246,7 +246,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		}
 
 		function wakeChinchilla() {
-			keepChinchillaActiveUntil = performance.now() + 7_000;
+			chinchillaResponding = true;
 			syncAnimation();
 			requestDraw();
 		}
@@ -391,10 +391,11 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			updateCutaway();
 			if (!document.hidden) {
 				const ambient = !reduceMotion.matches;
-				if (ambient || time < keepChinchillaActiveUntil) {
+				if (ambient || chinchillaResponding) {
 					const delta = lastChinchillaFrame ? Math.min(0.08, (time - lastChinchillaFrame) / 1000) : 0;
 					chinchilla.update(delta);
-					lastChinchillaFrame = time;
+					if (chinchillaResponding) chinchillaResponding = chinchilla.hasMovement();
+					lastChinchillaFrame = ambient || chinchillaResponding ? time : 0;
 				} else lastChinchillaFrame = 0;
 				if (ambient || time < keepMinnieActiveUntil) {
 					const moving = behavior.update(time, ambient);
