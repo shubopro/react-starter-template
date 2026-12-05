@@ -459,7 +459,7 @@ export function createMinnieModel(): {
 
   const pawRest = 0.024
   const hipHeight = 0.315
-  const legLengthScale = 0.85
+  const legLengthScale = 0.75
   const bodyLowering = (hipHeight - pawRest) * (1 - legLengthScale)
   const legs = [false, true].flatMap((rear, row) => [-1, 1].map((side, index) => {
     const upperLength = (rear ? 0.126 : 0.127) * legLengthScale
@@ -632,7 +632,8 @@ export function createMinnieModel(): {
     const lean = 0.099
     const lowBack = 0.034
     const ribs = 0.074
-    let bowlDrop = THREE.MathUtils.lerp(drinking ? 0.056 : 0.068, 0.020, smooth(fill, 1, 8))
+    // Shorter legs already lower the shoulder before Minnie bends toward the bowl.
+    let bowlDrop = THREE.MathUtils.lerp(drinking ? 0.027 : 0.039, 0.009, smooth(fill, 1, 8))
     const chew = drinking ? 0.066 + 0.091 * beat : 0.05 + 0.19 * beat
     jaw.rotation.x = chew * feeding
     jawFrame.setFromAxisAngle(pitchAxis, chew)
@@ -833,7 +834,7 @@ export function createMinnieModel(): {
         tail.rotation.y = 0.25 * Math.sin(tempo - 1.0)
         for (const [index, ear] of ears.entries()) ear.rotation.x -= 0.15 + 0.11 * Math.cos(tempo - index * 0.52)
       } else {
-        const settle = 0.55 + 0.45 * smooth(seconds, 0, 0.13)
+        const settle = 0.74 + 0.26 * smooth(seconds, 0, 0.13)
         body.position.y += settle * (-0.027 + 0.0035 * Math.cos(tempo * 2))
         body.rotation.x = 0.011 * Math.cos(tempo * 2 - 0.6)
         body.rotation.z = 0.018 * Math.cos(tempo)
@@ -853,12 +854,12 @@ export function createMinnieModel(): {
       return
     } else if (motion === 'sit') {
       sit = timer(seconds, minnieSitDuration / 1000, minnieSitTransition / 1000, minnieSitTransition / 1000)
-      body.position.y -= 0.059 * sit
-      frameSpine(-0.68 * sit, -0.27 * sit, 0.72 * sit, 0.23 * sit, 0.134 * sit)
+      body.position.y -= 0.048 * sit
+      frameSpine(-0.68 * sit, 0.03 * sit, 0.42 * sit, 0.23 * sit, 0.117 * sit)
       followSpine()
       tail.rotation.x += 0.25 * sit
       connectNeck(0.56 * sit)
-      foreReach = -0.058 * sit
+      foreReach = -0.030 * sit
     } else if (motion === 'scratch') {
       scratchReach = timer(seconds, 1.80, 0.29, 0.30)
       scratchBeat = Math.sin(seconds * 39)
