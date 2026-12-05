@@ -59,14 +59,52 @@ function trunkContour(x: number, y: number, z: number): Dimensions {
   const shoulder = fleckBand(z, 0.60 - 0.24 * y, 0.28)
   const withers = fleckBand(z, 0.44, 0.26)
   const sternum = fleckBand(z, 0.69, 0.25)
+  const forechest = smooth(z, 0.02, 0.37) * (1 - smooth(z, 0.74, 1))
   const loin = fleckBand(z, -0.31, 0.35)
   const haunch = fleckBand(z, -0.70, 0.28)
   const glute = haunch * smooth(y, -0.81, -0.28) * (1 - smooth(y, 0.12, 0.60))
   const width = 0.89 + 0.24 * ribs + 0.14 * shoulder + 0.24 * haunch + 0.085 * glute - 0.16 * loin
+    - 0.13 * forechest * (1 - 0.40 * smooth(y, 0.20, 0.76))
   const back = 0.94 + 0.14 * withers + 0.087 * haunch - 0.028 * loin
-  const underbody = 0.94 + 0.14 * ribs + 0.07 * haunch - 0.30 * loin
-  const center = 0.073 * loin + 0.043 * haunch - 0.025 * sternum
-  return [x * width, y * THREE.MathUtils.lerp(underbody, back, smooth(y, -0.32, 0.30)) + center, z]
+  const underbody = 0.94 + 0.14 * ribs + 0.07 * haunch - 0.30 * loin - 0.104 * forechest
+  const center = 0.073 * loin + 0.043 * haunch + 0.011 * sternum
+  return [x * width, y * THREE.MathUtils.lerp(underbody, back, smooth(y, -0.32, 0.30)) + center,
+    z - 0.031 * sternum * smooth(-y, 0.10, 0.72)]
+}
+
+function pawCleft(x: number) {
+  return Math.max(fleckBand(x, 0, 0.100), 0.88 * fleckBand(Math.abs(x), 0.48, 0.105))
+}
+
+function sculptPaw(rear: boolean, side: number, wristSilver: number) {
+  const geometry = new THREE.SphereGeometry(1, 48, 26)
+  const points = geometry.getAttribute('position')
+  const colors = new Float32Array(points.count * 3)
+  const tint = new THREE.Color()
+  const width = rear ? 0.0315 : 0.033
+  for (let vertex = 0; vertex < points.count; vertex++) {
+    const x = points.getX(vertex)
+    const y = points.getY(vertex)
+    const z = points.getZ(vertex)
+    const toe = smooth(z, 0.15, 0.80)
+    const heel = smooth(-z, 0.19, 0.88)
+    const cleft = pawCleft(x)
+    const wrist = smooth(y, -0.16, 0.83) * (1 - 0.90 * smooth(z, 0.17, 0.85))
+    // Each toe rises from the same paw, with the two middle toes leading the curve.
+    const across = width * x * (1 - 0.24 * heel - 0.16 * wrist + 0.14 * toe)
+    const top = y * (0.92 - 0.18 * toe) + 0.18 * toe * (1 - 1.9 * cleft) * smooth(y, -0.45, 0.50)
+    const pad = y * (1.16 - 0.10 * toe)
+    const high = Math.max(-0.0235, 0.004 + 0.0275 * THREE.MathUtils.lerp(pad, top, smooth(y, -0.68, -0.23)))
+    const forward = 0.010 + 0.038 * (z + 0.115 * toe * (1 - Math.abs(x)) - 0.29 * toe * cleft)
+    points.setXYZ(vertex, across, high, forward)
+    const glow = toe * smooth(y, -0.68, 0.14) * (1 - 0.93 * cleft)
+    const silver = wrist * (0.24 + wristSilver * 0.44) * fleckBand(x + z * 0.22, 0.10 * side, 0.73)
+    const grain = 0.49 + 0.13 * Math.sin(21 * x + 12 * y) * Math.sin(19 * z + 7 * x)
+    tint.setHex(fleeceTone(0.075 + silver + 0.38 * glow, grain)).toArray(colors, vertex * 3)
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geometry.computeVertexNormals()
+  return geometry
 }
 
 function bodyFleece(position: Dimensions, size: Dimensions): FleeceColor {
@@ -187,7 +225,6 @@ export function createMinnieModel(): {
   root.scale.setScalar(referenceScale * minnieScaleFactor)
   const body = pivot(root)
   const smoothGeometry = new THREE.SphereGeometry(1, 20, 14)
-  const pawGeometry = new RoundedBoxGeometry(0.071, 0.041, 0.079, 2, 0.017)
 
   const material = (color: number, roughness = 0.86) => new THREE.MeshStandardMaterial({ color, roughness })
   const coat = material(0x303438)
@@ -443,9 +480,6 @@ export function createMinnieModel(): {
     const legColor: FleeceColor = (x, y, z, noise) => fleeceTone(0.11
       + lowerSilver * fleckBand(y + x * 0.28 + z * 0.17, -0.14, 0.64) * smooth(z, -0.72, 0.57)
       + 0.11 * Math.sin(z * 9 + x * 7 + y * 6), noise)
-    const pawColor: FleeceColor = (x, y, z, noise) => fleeceTone(0.18
-      + (0.28 + lowerSilver * 0.43) * smooth(y, -0.28, 0.72) * fleckBand(x + z * 0.23, 0.10 * side, 0.66)
-      + 0.09 * Math.sin(x * 13 - z * 6), noise)
 
     const ankleDistance = upperLength + middleLength
     const soleDistance = ankleDistance + distalLength
@@ -505,13 +539,10 @@ export function createMinnieModel(): {
     coatSkin.frustumCulled = false
     hip.add(coatSkin)
 
-    const toes = new THREE.Mesh(pawGeometry, dark)
-    toes.position.set(0, -0.003, 0.012)
-    toes.castShadow = true
-    toes.receiveShadow = true
-    foot.add(toes)
-    volumeWithFleece(foot, [0, 0.009, 0.013], [0.034, 0.016, 0.036], dark,
-      0.009, 301 + row * 3 + index, pawColor, (_x, y) => y > -0.26, undefined, 'paw')
+    const paw = new THREE.Mesh(sculptPaw(rear, side, lowerSilver), detailedFleece)
+    paw.name = `${legName} sculpted paw`
+    paw.castShadow = paw.receiveShadow = true
+    foot.add(paw)
     return { hip, knee, ankle, foot, coatSkin, homeZ, upperLength, middleLength, distalLength, rear, side }
   }))
   body.add(pelvis)
