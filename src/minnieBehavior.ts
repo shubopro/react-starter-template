@@ -1,5 +1,5 @@
 import type { Group } from 'three';
-import type { MinnieMotion } from './minnieModel';
+import { minnieBowlDistance, minnieScaleFactor, minnieSitDuration, minnieSitTransition, type MinnieMotion } from './minnieModel';
 import { minnieGaits } from './minnieGait';
 import { minnieMat, minnieMatRise } from './minnieMat';
 import { minnieBowlPositions, type MinnieBowl } from './minnieMeal';
@@ -25,14 +25,18 @@ type Nap =
 	| { phase: 'sleeping'; elapsed: number }
 	| { phase: 'waking'; endsAt: number; request?: WakeRequest };
 
-const floor = { minX: -6.92, maxX: 6.92, minZ: -2.76, maxZ: 4.04 };
-const clearance = 0.27;
+const clearance = 0.27 * minnieScaleFactor;
+const additionalClearance = clearance - 0.27;
+const floor = {
+	minX: -6.92 + additionalClearance, maxX: 6.92 - additionalClearance,
+	minZ: -2.76 + additionalClearance, maxZ: 4.04 - additionalClearance,
+};
 const doorway = { minZ: -0.594, maxZ: 0.966 };
 const step = 0.26;
 const runDuration = 950;
 const runCooldown = 8_500;
 const { water, food } = minnieBowlPositions;
-const mealSpots = { food: { x: food.x - 0.49, z: food.z }, water: { x: water.x - 0.49, z: water.z } };
+const mealSpots = { food: { x: food.x - minnieBowlDistance, z: food.z }, water: { x: water.x - minnieBowlDistance, z: water.z } };
 const mealMotions = { food: 'eat', water: 'drink' } as const;
 const drinkingSpot = mealSpots.water;
 const galleryRestSpot = { x: 3.53, z: 2.52 };
@@ -40,6 +44,7 @@ const napSeconds = 18;
 const wakeDuration = 550;
 const settledSleep = 0.90;
 const sleepHeading = Math.PI / 2;
+const idleGestures = ['sit', 'scratch', 'yawn'] as const;
 
 // Floor footprints in the mirrored scene's world coordinates.
 const obstacles: [minX: number, maxX: number, minZ: number, maxZ: number][] = [
@@ -71,6 +76,7 @@ const waypoints = [
 ];
 
 const durations: Record<Action, number> = {
+	sit: minnieSitDuration,
 	scratch: 1850,
 	yawn: 1500,
 	pet: 1450,
@@ -87,7 +93,7 @@ function distance(a: FloorPoint, b: FloorPoint) {
 function onFloor(point: FloorPoint) {
 	const { x, z } = point;
 	if (x < floor.minX || x > floor.maxX || z < floor.minZ || z > floor.maxZ) return false;
-	if (distance(point, water) < 0.405 || distance(point, food) < 0.45) return false;
+	if (distance(point, water) < 0.405 + additionalClearance || distance(point, food) < 0.45 + additionalClearance) return false;
 	return !obstacles.some(([minX, maxX, minZ, maxZ]) => (
 		x >= minX - clearance && x <= maxX + clearance && z >= minZ - clearance && z <= maxZ + clearance
 	));
@@ -224,7 +230,8 @@ export function createMinnieBehavior(
 	let summoning = false;
 	let summonRan = false;
 	let idleReady = 0;
-	let nextGesture: 'scratch' | 'yawn' = 'scratch';
+	let nextGesture = 0;
+	let petAfterSit: 'pet' | 'snack' | undefined;
 	let roamNext = true;
 	let roamGoal: FloorPoint | undefined;
 	let waypointIndex = 0;
@@ -254,6 +261,14 @@ export function createMinnieBehavior(
 		runEnds = 0;
 	}
 
+	function startRising(now: number) {
+		if (action !== 'sit' || now >= actionEnds - minnieSitTransition) return;
+		// The lowering and rising curves mirror one another. Continue from the same posture.
+		const timeToStand = Math.min(minnieSitTransition, Math.max(0, now - motionStarted));
+		actionEnds = now + timeToStand;
+		motionStarted = actionEnds - durations.sit;
+	}
+
 	function turnToHeading(desired: number, delta: number) {
 		const difference = desired - root.rotation.y;
 		const angle = Math.atan2(Math.sin(difference), Math.cos(difference));
@@ -272,6 +287,7 @@ export function createMinnieBehavior(
 		pendingMeals.push(kind);
 		if (nap?.phase === 'sleeping' || nap?.phase === 'waking') return false;
 		cancelNapWalk();
+		startRising(now);
 		lastActivity = now;
 		return true;
 	}
@@ -390,7 +406,8 @@ export function createMinnieBehavior(
 		route = path;
 		roamGoal = undefined;
 		runEnds = 0;
-		if (action && action !== 'pet' && action !== 'snack') action = undefined;
+		if (action === 'sit') startRising(now);
+		else if (action && action !== 'pet' && action !== 'snack') action = undefined;
 		return true;
 	}
 
@@ -410,7 +427,9 @@ export function createMinnieBehavior(
 		lastActivity = now;
 		roamGoal = undefined;
 		mealTarget = undefined;
-		action = undefined;
+		petAfterSit = undefined;
+		if (action === 'sit') startRising(now);
+		else action = undefined;
 		runEnds = 0;
 		route = navigate(root.position, target, true);
 		summoning = route.length > 0;
@@ -430,13 +449,16 @@ export function createMinnieBehavior(
 		route = [];
 		summoning = false;
 		summonRan = false;
-		startAction(next, now);
+		if (action === 'sit') {
+			petAfterSit = next;
+			startRising(now);
+		} else startAction(next, now);
 	}
 
 	function planNextIdle(now: number) {
 		if (!roamNext) {
-			startAction(nextGesture, now);
-			nextGesture = nextGesture === 'scratch' ? 'yawn' : 'scratch';
+			startAction(idleGestures[nextGesture], now);
+			nextGesture = (nextGesture + 1) % idleGestures.length;
 		} else {
 			roamGoal = waypoints[waypointIndex++ % waypoints.length];
 			if (!bowlLevels.water && roamGoal === drinkingSpot) roamGoal = waypoints[waypointIndex++ % waypoints.length];
@@ -464,7 +486,13 @@ export function createMinnieBehavior(
 				route = [];
 			}
 			if (action && action !== 'pet' && action !== 'snack' && action !== 'pant'
-				&& action !== 'eat' && action !== 'drink') action = undefined;
+				&& action !== 'eat' && action !== 'drink') {
+				action = undefined;
+				if (petAfterSit) {
+					startAction(petAfterSit, now);
+					petAfterSit = undefined;
+				}
+			}
 		}
 		if (nap?.phase === 'sleeping') {
 			nap.elapsed = ambientEnabled ? nap.elapsed + delta : Math.max(nap.elapsed, settledSleep);
@@ -490,6 +518,10 @@ export function createMinnieBehavior(
 		if (action && (completingBowl ? mealElapsed * 1000 >= durations[action] : now >= actionEnds)) {
 			action = undefined;
 			idleReady = now + 1050;
+			if (petAfterSit) {
+				startAction(petAfterSit, now);
+				petAfterSit = undefined;
+			}
 			if (completingBowl) {
 				onMealComplete?.(completingBowl);
 				const call = mealCall;

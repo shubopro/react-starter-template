@@ -4,7 +4,7 @@ type Dimensions = [number, number, number]
 type CoatColor = (x: number, y: number, z: number, noise: number) => number
 type CoatMask = (x: number, y: number, z: number) => boolean
 type CoatProfile = (x: number, y: number, z: number) => Dimensions
-type StrandDetail = 'body' | 'paw' | 'muzzle'
+type StrandDetail = 'body' | 'leg' | 'paw' | 'muzzle' | 'crown'
 
 interface CoatShape {
   size: Dimensions
@@ -146,7 +146,9 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
 ) {
   const { patches, area } = coatPatches(base, covered, size)
   const roundedHead = size.z < 0.145 && length >= 0.019 ? 1.18 : 1
-  const density = detail === 'body' ? 10300 : detail === 'paw' ? 7600 : detail === 'muzzle' ? 8900
+  const fullCoat = detail === 'body' || detail === 'leg' || detail === 'paw'
+  const crown = detail === 'crown'
+  const density = detail === 'body' ? 8900 : detail === 'leg' ? 7400 : detail === 'paw' ? 7600 : detail === 'muzzle' ? 8900
     : roundedHead * (5900 + 1600 * THREE.MathUtils.smoothstep(length, 0.009, 0.029))
   const count = Math.round(area * density)
   const { position, normal, color, uv } = base.attributes
@@ -158,6 +160,10 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
   const scratch = new THREE.Vector3()
   const direction = new THREE.Vector3(0, detail === 'body' ? -0.48 : -0.16, detail === 'body' ? -0.73 : 1)
   const tint = new THREE.Color()
+  const locks: THREE.Vector3[] = []
+  const lockTint = new THREE.Color()
+  const lockRandom = seededRandom(Math.round(area * 10000000))
+  const lockSpacing = length * (detail === 'body' ? 0.79 : 0.97)
   let search = 0
 
   for (let curl = 0; curl < count; curl++) {
@@ -175,7 +181,7 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
       .multiply(size)
     const muzzleDetail = detail === 'muzzle'
       ? THREE.MathUtils.smoothstep(center.z / size.z, -0.13, 0.37) : 0
-    const fineStrands = detail && (detail !== 'muzzle' || muzzleDetail > 0.05)
+    const fineStrands = detail && !crown && (detail !== 'muzzle' || muzzleDetail > 0.05)
     outward.fromBufferAttribute(normal, a).multiplyScalar(weightA)
       .addScaledVector(scratch.fromBufferAttribute(normal, b), weightB)
       .addScaledVector(scratch.fromBufferAttribute(normal, c), weightC)
@@ -199,6 +205,13 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
     const u = uv.getX(a) * weightA + uv.getX(b) * weightB + uv.getX(c) * weightC
     const v = uv.getY(a) * weightA + uv.getY(b) * weightB + uv.getY(c) * weightC
 
+    if ((fullCoat || crown) && lockRandom() < (detail === 'body' ? 0.125 : 0.15)
+      && !locks.some(point => point.distanceToSquared(center) < lockSpacing * lockSpacing)) {
+      locks.push(center.clone())
+      lockTint.copy(tint).multiplyScalar(0.90 + 0.15 * lockRandom())
+      appendFleeceLock(buffers, center, outward, axis, beside, size, lockTint, u, v, length, lockRandom, crown)
+    }
+
     if (fineStrands) {
       const thickCoat = detail === 'body'
       const muzzle = detail === 'muzzle'
@@ -206,10 +219,10 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
       const lengthFactor = muzzle ? 0.76 + muzzleDetail * 0.34 : 1
       tint.multiplyScalar(0.69 + 0.65 * random())
       appendWisp(buffers, center, outward, axis, beside, size, tint, u, v,
-        length * lengthFactor * ((thickCoat || muzzle ? 0.52 : 0.40) + loose * 0.34),
+        length * lengthFactor * ((thickCoat || muzzle ? 0.48 : 0.40) + loose * 0.34),
         length * lengthFactor * ((thickCoat || muzzle ? 0.23 : 0.20) + loose * 0.26),
         length * ((muzzle ? 0.017 : 0.012) + random() * 0.017), 0.41 + 0.48 * random(), rotation, true)
-      if (random() < (thickCoat ? 0.51 : muzzle ? 0.45 : 0.33)) {
+      if (random() < (thickCoat ? 0.38 : muzzle ? 0.45 : 0.33)) {
         appendCurl(buffers, center, outward, axis, beside, size, tint, u, v,
           length * (0.115 + 0.16 * random()), length * (0.15 + 0.23 * loose),
           Math.PI * (1.28 + 1.12 * random()), length * (0.014 + 0.013 * random()), 7, true)
@@ -233,10 +246,63 @@ function scatterCurls(base: THREE.BufferGeometry, covered: Uint8Array, buffers: 
   }
 }
 
+function appendFleeceLock(
+  buffers: CoatBuffers, root: THREE.Vector3, normal: THREE.Vector3, first: THREE.Vector3, second: THREE.Vector3,
+  size: THREE.Vector3, color: THREE.Color, u: number, v: number, length: number, random: () => number, crown: boolean,
+) {
+  const start = buffers.position.length / 3
+  const turn = 4.55 + random() * 1.30
+  const radius = length * (0.43 + random() * 0.29) * (crown ? 0.86 : 1)
+  const ellipse = 0.70 + random() * 0.34
+  const weight = radius * (0.29 + random() * 0.20)
+  const loft = length * (0.19 + random() * 0.15) * (crown ? 0.73 : 1)
+  const twist = (random() - 0.5) * 0.34
+  const segments = 9
+  const center = new THREE.Vector3()
+  const tangent = new THREE.Vector3()
+  const cross = new THREE.Vector3()
+  const point = new THREE.Vector3()
+  const shade = new THREE.Vector3()
+
+  // Each lock rolls back into the coat on a tapered, bevelled path.
+  for (let ring = 0; ring <= segments; ring++) {
+    const t = ring / segments
+    const angle = t * turn
+    const spread = radius * (1 - 0.60 * t)
+    const lift = Math.sin(Math.PI * t) ** 0.78
+    const bevel = loft * lift
+    center.copy(root)
+      .addScaledVector(first, spread * Math.cos(angle))
+      .addScaledVector(second, spread * (ellipse * Math.sin(angle) + twist * t))
+    tangent.copy(first).multiplyScalar(-0.60 * radius * Math.cos(angle) - turn * spread * Math.sin(angle))
+      .addScaledVector(second, -0.60 * radius * (ellipse * Math.sin(angle) + twist * t)
+        + spread * (ellipse * turn * Math.cos(angle) + twist))
+      .normalize()
+    cross.crossVectors(tangent, normal).normalize()
+    for (let lane = -1; lane <= 1; lane++) {
+      const ridge = 1 - 0.50 * Math.abs(lane)
+      point.copy(center).addScaledVector(cross, lane * weight * (0.30 + 0.70 * lift))
+        .addScaledVector(normal, bevel * ridge - 0.002).divide(size)
+      shade.copy(normal).addScaledVector(cross, lane * 0.71 * lift)
+        .addScaledVector(tangent, -0.28 * Math.cos(Math.PI * t)).multiply(size).normalize()
+      const light = 0.88 + (lane === 0 ? 0.42 : lane === 1 ? 0.09 : -0.08) * lift
+      buffers.position.push(point.x, point.y, point.z)
+      buffers.normal.push(shade.x, shade.y, shade.z)
+      buffers.color.push(color.r * light, color.g * light, color.b * light)
+      buffers.uv.push(u + lane * 0.008, v + t * 0.026)
+    }
+    if (ring === segments) break
+    for (let lane = 0; lane < 2; lane++) {
+      const a = start + ring * 3 + lane
+      buffers.indices.push(a, a + 1, a + 3, a + 1, a + 4, a + 3)
+    }
+  }
+}
+
 function appendWisp(
   buffers: CoatBuffers, root: THREE.Vector3, normal: THREE.Vector3, first: THREE.Vector3, second: THREE.Vector3,
   size: THREE.Vector3, color: THREE.Color, u: number, v: number,
-  length: number, rise: number, width: number, bend: number, rotation: number, fine = false,
+  length: number, rise: number, width: number, bend: number, rotation: number, fine = true,
 ) {
   const start = buffers.position.length / 3
   const lean = new THREE.Vector3().copy(second).multiplyScalar(rotation).normalize()
@@ -269,7 +335,7 @@ function appendWisp(
 function appendCurl(
   buffers: CoatBuffers, root: THREE.Vector3, normal: THREE.Vector3, first: THREE.Vector3, second: THREE.Vector3,
   size: THREE.Vector3, color: THREE.Color, u: number, v: number, radius: number, rise: number,
-  winding: number, thickness: number, segments: number, fine = false,
+  winding: number, thickness: number, segments: number, fine = true,
 ) {
   const start = buffers.position.length / 3
   const strandCenter = new THREE.Vector3()

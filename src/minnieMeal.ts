@@ -5,13 +5,13 @@ export const minnieBowlPositions = {
 	water: { x: 6.83, z: 2.64 },
 } as const;
 export const minnieFoodLevels = [
-	"空盆", "八分之一盆食物", "四分之一盆食物", "八分之三盆食物", "半盆食物",
-	"八分之五盆食物", "四分之三盆食物", "八分之七盆食物", "满盆",
+	"Food bowl is empty", "One-eighth full", "One-quarter full", "Three-eighths full", "Half full",
+	"Five-eighths full", "Three-quarters full", "Seven-eighths full", "Food bowl is full",
 ] as const;
 
 export const minnieWaterLevels = [
-	"空碗", "八分之一碗水", "四分之一碗水", "八分之三碗水", "半碗水",
-	"八分之五碗水", "四分之三碗水", "八分之七碗水", "满碗水",
+	"Water bowl is empty", "One-eighth full", "One-quarter full", "Three-eighths full", "Half full",
+	"Five-eighths full", "Three-quarters full", "Seven-eighths full", "Water bowl is full",
 ] as const;
 
 export type MinnieBowl = keyof typeof minnieBowlPositions;

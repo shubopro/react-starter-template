@@ -4,6 +4,18 @@ const width = 640;
 const height = 320;
 const period = 28;
 const twoPi = Math.PI * 2;
+const shoreTrees = [
+	[59, 163, 37], [132, 159, 46], [234, 162, 35], [319, 160, 45],
+	[493, 160, 37], [568, 164, 49],
+] as const;
+const rippleCenters = [
+	[92, 199], [198, 236], [316, 198], [365, 250], [473, 192], [529, 233], [239, 278], [447, 280],
+] as const;
+
+function ease(value: number) {
+	const t = Math.min(1, Math.max(0, value));
+	return t * t * (3 - 2 * t);
+}
 
 function oval(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, color: string) {
 	ctx.fillStyle = color;
@@ -60,11 +72,6 @@ function paintLandscape(ctx: CanvasRenderingContext2D) {
 		oval(ctx, x, y, 7 + index % 7 * 6 + (y - 163) * 0.06, 0.4 + index % 4 * 0.2,
 			index % 3 ? "#eff6db54" : "#41756828");
 	}
-	for (let index = 0; index < 11; index++) {
-		const spread = index * 3;
-		oval(ctx, 438 + index % 4 * 5, 176 + index * 6, 21 + spread, 1.4, "#fff2c17a");
-	}
-
 	ctx.fillStyle = "#739361";
 	ctx.beginPath();
 	ctx.moveTo(0, 260);
@@ -81,9 +88,67 @@ function paintLandscape(ctx: CanvasRenderingContext2D) {
 	oval(ctx, 610, 292, 24, 10, "#657e65");
 }
 
+function paintShoreTrees(ctx: CanvasRenderingContext2D, seconds: number, wind: number) {
+	for (const [index, [x, y, size]] of shoreTrees.entries()) {
+		const bend = wind * (7 + 4 * Math.sin(seconds * 4.5 + index * 0.7));
+		const crownX = x + bend;
+		const crownY = y - size * 0.68 + Math.abs(bend) * 0.09;
+		ctx.strokeStyle = index % 2 ? "#65785f" : "#61765c";
+		ctx.lineWidth = size * 0.055;
+		ctx.beginPath();
+		ctx.moveTo(x, y);
+		ctx.quadraticCurveTo(x + bend * 0.24, y - size * 0.35, crownX, crownY);
+		ctx.stroke();
+		oval(ctx, crownX - size * 0.20, crownY + size * 0.05, size * 0.31, size * 0.26, "#789575");
+		oval(ctx, crownX + size * 0.21, crownY + size * 0.08, size * 0.28, size * 0.23, "#809d77");
+		oval(ctx, crownX, crownY - size * 0.11, size * 0.31, size * 0.30, index % 2 ? "#90ac83" : "#87a681");
+		oval(ctx, crownX - size * 0.08, crownY - size * 0.24, size * 0.21, size * 0.13, "#aac3937d");
+	}
+}
+
+function paintLeaves(ctx: CanvasRenderingContext2D, windTime: number) {
+	for (let index = 0; index < 6; index++) {
+		const age = (windTime - 3.9 - index * 0.54) / (2.7 + index % 3 * 0.36);
+		if (age <= 0 || age >= 1) continue;
+		const [x, y] = shoreTrees[index];
+		ctx.save();
+		ctx.globalAlpha = ease(age * 7) * ease((1 - age) * 3.7) * 0.89;
+		ctx.translate(x + 9 + age * (104 + index * 7), y - 35 + age * 41 + Math.sin(age * 12 + index) * 8);
+		ctx.rotate(0.32 + Math.sin(age * 13 + index) * 0.84);
+		oval(ctx, 0, 0, 3.9 + index % 3 * 0.4, 1.65, index % 2 ? "#ac9b62" : "#6e955f");
+		ctx.restore();
+	}
+}
+
+function paintRipples(ctx: CanvasRenderingContext2D, seconds: number, light: number) {
+	for (const [index, [x, y]] of rippleCenters.entries()) {
+		const depth = (y - 177) / 142;
+		const growth = (seconds / (3.9 + index % 3 * 0.52) + index * 0.34) % 1;
+		const fade = Math.sin(Math.PI * growth) ** 1.45;
+		const rx = 10 + growth * (26 + depth * 15);
+		const ry = 1.3 + growth * (5 + depth * 4);
+		ctx.beginPath();
+		ctx.ellipse(x, y + 0.8, rx, ry, 0, 0, twoPi);
+		ctx.strokeStyle = `rgba(53, 103, 90, ${fade * 0.41})`;
+		ctx.lineWidth = 2.4 + depth;
+		ctx.stroke();
+		ctx.beginPath();
+		ctx.ellipse(x, y, rx, ry, 0, 0, twoPi);
+		ctx.strokeStyle = `rgba(249, 252, 215, ${fade * (0.73 + light * 0.19)})`;
+		ctx.lineWidth = 2.2 + depth * 0.7;
+		ctx.stroke();
+	}
+}
+
 function paintPondMotion(ctx: CanvasRenderingContext2D, seconds: number) {
 	const time = (seconds % period) / period;
 	const phase = time * twoPi;
+	const windTime = seconds % 19;
+	const wind = ease((windTime - 2.8) / 2.4) * ease((11.4 - windTime) / 3.3);
+	const veilX = -90 + ((seconds + 13) % 34) * 24.2;
+	const cloudDistance = (veilX - 445) / 59;
+	const shade = Math.exp(-(cloudDistance ** 2));
+	const light = 1 - shade;
 
 	for (const [cloudX, cloudY, drift] of [[127, 60, 39], [341, 41, 27], [566, 78, 33]]) {
 		const x = cloudX + Math.sin(phase + cloudX) * drift;
@@ -91,17 +156,18 @@ function paintPondMotion(ctx: CanvasRenderingContext2D, seconds: number) {
 		oval(ctx, x - 12, cloudY - 4, 15, 6, "#fff8e9af");
 		oval(ctx, x + 8, cloudY - 6, 17, 8, "#fff8e9b0");
 	}
+	oval(ctx, veilX, 61, 54, 7.3, "#f1f0da64");
+	oval(ctx, veilX + 19, 57, 38, 7.4, "#f4f4e38a");
+	oval(ctx, veilX - 24, 64, 29, 4.7, "#faf3db50");
+	paintShoreTrees(ctx, seconds, wind);
 
-	for (let index = 0; index < 15; index++) {
-		const growth = (time * 3 + index * 0.137) % 1;
-		const x = 24 + index * 42 + Math.sin(phase + index) * 8;
-		const y = 181 + (index * 13 % 103);
-		ctx.beginPath();
-		ctx.ellipse(x, y, 7 + growth * 24, 1.2 + growth * 4, 0, 0, twoPi);
-		ctx.strokeStyle = `rgba(248,255,221,${Math.sin(Math.PI * growth) * 0.61})`;
-		ctx.lineWidth = 1.2;
-		ctx.stroke();
+	for (let index = 0; index < 11; index++) {
+		const glimmer = 0.88 + Math.sin(seconds * 2.2 + index * 1.36) * 0.12;
+		const x = 438 + index % 4 * 5 + Math.sin(seconds * 0.8 + index) * 3;
+		oval(ctx, x, 176 + index * 6, 21 + index * 3, 1.3 + light * 0.6,
+			`rgba(255, 242, 193, ${(0.12 + light * 0.41) * glimmer})`);
 	}
+	paintRipples(ctx, seconds, light);
 
 	for (const [index, centerX] of [192, 486].entries()) {
 		const angle = phase * (index === 0 ? 1 : -1) + index * 1.4;
@@ -135,7 +201,7 @@ function paintPondMotion(ctx: CanvasRenderingContext2D, seconds: number) {
 	for (let index = 0; index < 24; index++) {
 		const x = index < 12 ? index * 7 : 640 - (index - 12) * 7;
 		const top = 269 + index * 13 % 27;
-		const sway = Math.sin(phase * 2 + index * 0.54) * 6;
+		const sway = Math.sin(phase * 2 + index * 0.54) * (2.1 + wind * 5.1) + wind * 4.8;
 		ctx.strokeStyle = index % 2 ? "#476b49" : "#6b8d51";
 		ctx.beginPath();
 		ctx.moveTo(x, 320);
@@ -143,6 +209,9 @@ function paintPondMotion(ctx: CanvasRenderingContext2D, seconds: number) {
 		ctx.stroke();
 		if (index % 5 === 0) oval(ctx, x + sway, top + 2, 2.3, 5.8, "#765e41");
 	}
+	paintLeaves(ctx, windTime);
+	ctx.fillStyle = `rgba(60, 99, 108, ${shade * 0.235})`;
+	ctx.fillRect(0, 0, width, height);
 }
 
 export function createPondView() {
@@ -160,7 +229,7 @@ export function createPondView() {
 	function animate(seconds: number) {
 		if (!frame) return;
 		frame.drawImage(backdrop, 0, 0);
-		paintPondMotion(frame, seconds);
+		paintPondMotion(frame, Math.max(0, seconds));
 		texture.needsUpdate = true;
 	}
 

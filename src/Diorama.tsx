@@ -6,7 +6,7 @@ import { isChinchillaBoard, type ChinchillaBoard, type ChinchillaDestination, ty
 import { createChinchillaTaps } from './chinchillaTaps';
 import { disposeScene } from './disposeScene';
 import { configureViewGestures } from './viewGestures';
-import { createMinnieModel } from './minnieModel';
+import { createMinnieModel, minnieScaleFactor } from './minnieModel';
 import { createMinnieBehavior } from './minnieBehavior';
 import { minnieFoodBowlId, minnieFoodLevels, minnieWaterBowlId, minnieWaterLevels, watchMinnieBowl } from './minnieMeal';
 import type { Exhibit } from './exhibits';
@@ -19,9 +19,7 @@ interface DioramaProps {
 
 const cameraOffset = new THREE.Vector3(-5.3, 10, 16).setLength(25);
 const hoverColor = new THREE.Color(0xffbf73);
-const cageDestinations = [
-	['upper', '上层'], ['middle', '中层'], ['lower', '下层'], ['floor', '笼底'], ['wheel', '跑轮'],
-] as const satisfies readonly (readonly [ChinchillaDestination, string])[];
+const cageHighlightDuration = 650;
 
 type MeshMaterial = THREE.Material | THREE.Material[];
 
@@ -39,8 +37,6 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const requestDrawRef = useRef<() => void>(null);
 	const interactRef = useRef<(id: string) => void>(null);
-	const moveChinchillaRef = useRef<(target: ChinchillaDestination) => void>(null);
-	const focusedCageTarget = useRef<ChinchillaDestination | null>(null);
 	const [foodLevel, setBowlLevel] = useState(0);
 	const [waterLevel, setWaterReadout] = useState(0);
 	const keyboardTargetRef = useRef<string | null>(null);
@@ -125,6 +121,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			contactShadow.position.set(0, new THREE.Box3().setFromObject(root).min.y - 0.035, floorCenterZ);
 			minnieShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.72), contactShadow.material);
 			minnieShadow.rotation.x = -Math.PI / 2;
+			minnieShadow.scale.setScalar(minnieScaleFactor);
 			minnieShadow.position.y = 0.041;
 			scene.add(contactShadow, minnieShadow);
 		}
@@ -151,8 +148,8 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		const point = new THREE.Vector2();
 		const direction = new THREE.Vector3();
 		const cageTaps = createChinchillaTaps((target, double) => {
-			if (target === 'chinchilla') selectedCageTarget = null;
-			else if (target === 'wheel' && double) selectedCageTarget = target;
+			if (target === 'wheel' && !double) return;
+			if (target === 'chinchilla') selectCageTarget(null);
 			chinchilla.tap(target, double, camera.position);
 			wakeChinchilla();
 		});
@@ -168,6 +165,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		let hovered: string | null = null;
 		let hoveredCageTarget: ChinchillaTarget | null = null;
 		let selectedCageTarget: ChinchillaDestination | null = null;
+		let cageHighlightTimer: number | undefined;
 		let tap: { id: number; x: number; y: number } | null = null;
 		let lastFloorTap: { type: string; x: number; y: number; at: number } | null = null;
 		let touchSelection: { id: string; x: number; y: number; at: number } | null = null;
@@ -259,14 +257,20 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			requestDraw();
 		}
 
-		function moveChinchilla(target: ChinchillaDestination) {
-			cancelDwell();
-			cageTaps.cancel();
-			pointerMoved = false;
-			lastFloorTap = null;
+		function selectCageTarget(target: ChinchillaDestination | null) {
+			window.clearTimeout(cageHighlightTimer);
+			cageHighlightTimer = undefined;
 			selectedCageTarget = target;
-			chinchilla.tap(target, target === 'wheel', camera.position);
-			wakeChinchilla();
+			if (target) {
+				cageHighlightTimer = window.setTimeout(() => {
+					cageHighlightTimer = undefined;
+					if (!chinchillaResponding) {
+						selectedCageTarget = null;
+						requestDraw();
+					}
+				}, cageHighlightDuration);
+			}
+			requestDraw();
 		}
 
 		function inviteFloor(point: THREE.Vector3) {
@@ -299,7 +303,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				const hit = findExhibit(candidate.x, candidate.y);
 				if (candidate.board && hit?.cageTarget === candidate.board) {
 					cageTaps.cancel();
-					selectedCageTarget = candidate.board;
+					selectCageTarget(candidate.board);
 					chinchilla.approach(candidate.board, camera.position);
 					wakeChinchilla();
 				} else if (!candidate.board && hit?.floor) inviteFloor(hit.floor);
@@ -417,7 +421,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 					chinchillaInMotion = !!(pose.jump || pose.turn || pose.shuffle || pose.wheelSpeed);
 					if (chinchillaResponding) {
 						chinchillaResponding = chinchilla.hasMovement();
-						if (!chinchillaResponding) selectedCageTarget = null;
+						if (!chinchillaResponding && cageHighlightTimer === undefined) selectedCageTarget = null;
 					}
 					lastChinchillaFrame = ambient || chinchillaResponding ? time : 0;
 				} else lastChinchillaFrame = 0;
@@ -461,7 +465,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			pointerMoved = false;
 			pickNeeded = false;
 			highlightExhibit(dragging ? null : keyboardTarget ?? hovered);
-			chinchilla.highlight(dragging ? null : focusedCageTarget.current ?? hoveredCageTarget ?? selectedCageTarget);
+			chinchilla.highlight(dragging ? null : hoveredCageTarget ?? selectedCageTarget);
 			canvas.style.cursor = dragging ? 'grabbing' : hovered || hoveredCageTarget ? 'pointer' : 'grab';
 			renderer.render(scene, camera);
 			if (chinchillaInMotion) requestDraw();
@@ -523,9 +527,14 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 				updateCutaway();
 				const hit = findExhibit(event.clientX, event.clientY);
 				if (isChinchillaBoard(hit?.cageTarget)) {
-					moveChinchilla(hit.cageTarget);
+					lastFloorTap = null;
+					cageTaps.cancel();
+					selectCageTarget(hit.cageTarget);
+					chinchilla.approach(hit.cageTarget, camera.position);
+					wakeChinchilla();
 				} else if (hit?.cageTarget) {
 					lastFloorTap = null;
+					if (hit.cageTarget === 'wheel') selectCageTarget('wheel');
 					cageTaps.tap(hit.cageTarget, event);
 				} else if (hit?.floor) {
 					cageTaps.cancel();
@@ -621,7 +630,6 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 
 		requestDrawRef.current = requestDraw;
 		interactRef.current = selectTarget;
-		moveChinchillaRef.current = moveChinchilla;
 		controls.addEventListener('change', cameraChanged);
 		canvas.addEventListener('pointerdown', pointerDown, true);
 		canvas.addEventListener('pointermove', pointerMove, true);
@@ -642,7 +650,6 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		return () => {
 			requestDrawRef.current = null;
 			interactRef.current = null;
-			moveChinchillaRef.current = null;
 			meal.dispose();
 			drinkingWater.dispose();
 			observer.disconnect();
@@ -651,6 +658,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			window.removeEventListener('blur', visibilityChanged);
 			cancelDwell();
 			cageTaps.cancel();
+			window.clearTimeout(cageHighlightTimer);
 			window.clearInterval(animationTimer);
 			cancelAnimationFrame(frame);
 			disposeGestures();
@@ -678,37 +686,13 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 		requestDrawRef.current?.();
 	}
 
-	function focusCage(target: ChinchillaDestination | null) {
-		focusedCageTarget.current = target;
-		requestDrawRef.current?.();
-	}
-
 	return (
 		<div className="diorama">
 			<div className="diorama-surface" ref={surfaceRef} aria-hidden="true" />
-			<div className="chinchilla-controls" role="group" aria-label="龙猫笼">
-				<span aria-hidden="true">龙猫笼</span>
-				{cageDestinations.map(([target, label]) => (
-					<button
-						key={target}
-						type="button"
-						aria-label={target === 'wheel' ? '跑轮' : `跳到${label}`}
-						onFocus={() => focusCage(target)}
-						onBlur={() => focusCage(null)}
-						onPointerEnter={() => focusCage(target)}
-						onPointerLeave={(event) => {
-							if (event.currentTarget !== document.activeElement) focusCage(null);
-						}}
-						onClick={() => moveChinchillaRef.current?.(target)}
-					>
-						{label}
-					</button>
-				))}
-			</div>
 			<button
 				className="diorama-keyboard-target"
 				type="button"
-				aria-label="摸摸 Minnie"
+				aria-label="Pet Minnie"
 				onFocus={() => focusExhibit("minnie")}
 				onBlur={() => focusExhibit(null)}
 				onClick={() => interactRef.current?.("minnie")}
@@ -716,7 +700,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			<button
 				className="diorama-keyboard-target"
 				type="button"
-				aria-label="给 Minnie 的饭盆添食"
+				aria-label="Add food to Minnie’s bowl"
 				aria-description={minnieFoodLevels[foodLevel]}
 				onFocus={() => focusExhibit(minnieFoodBowlId)}
 				onBlur={() => focusExhibit(null)}
@@ -725,7 +709,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 			<button
 				className="diorama-keyboard-target"
 				type="button"
-				aria-label="给 Minnie 的水碗添水"
+				aria-label="Add water to Minnie’s bowl"
 				aria-description={minnieWaterLevels[waterLevel]}
 				onFocus={() => focusExhibit(minnieWaterBowlId)}
 				onBlur={() => focusExhibit(null)}
@@ -736,7 +720,7 @@ export default function Diorama({ items, onSelect, onAvailabilityChange }: Diora
 					className="diorama-keyboard-target"
 					key={item.id}
 					type="button"
-					aria-label={`查看${item.title}`}
+					aria-label={`View ${item.title}`}
 					onFocus={() => focusExhibit(item.id)}
 					onBlur={() => focusExhibit(null)}
 					onClick={() => onSelect(item.id)}

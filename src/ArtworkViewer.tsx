@@ -63,7 +63,7 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		const canvas = renderer.domElement;
 		canvas.tabIndex = 0;
 		canvas.setAttribute('role', 'img');
-		canvas.setAttribute('aria-label', `${item.title}的 3D 模型，可用方向键旋转`);
+		canvas.setAttribute('aria-label', `3D model of ${item.title}. Use the arrow keys to rotate.`);
 		surface.append(canvas);
 
 		const bounds = new THREE.Box3().setFromObject(artwork);
@@ -299,26 +299,25 @@ export default function ArtworkViewer({ item }: { item: Exhibit }) {
 		controlsRef.current?.setPlaying(playing);
 	}, [item.id, item.title, playing]);
 
-	const playLabel = playing ? '暂停自动旋转' : '继续自动旋转';
-	const viewName = isArtwork ? '作品' : '模型';
+	const playLabel = playing ? 'Pause rotation' : 'Resume rotation';
 	return (
 		<div className="artwork-viewer">
 			<div className="artwork-surface" ref={surfaceRef}>
-				{!available && <p className="artwork-fallback" role="status">此浏览器暂时无法显示 3D 模型。</p>}
+				{!available && <p className="artwork-fallback" role="status">This browser can’t display the 3D model.</p>}
 			</div>
 			{available && (
-				<div className={`artwork-controls${hasCupViews ? ' cup-angles' : ''}`} role="group" aria-label={`${viewName}视角控制`}>
+				<div className={`artwork-controls${hasCupViews ? ' cup-angles' : ''}`} role="group" aria-label="3D view controls">
 					<button type="button" title={playLabel} aria-label={playLabel} onClick={() => {
 						explicitMotionChoice.current = true;
 						setPlaying((current) => !current);
 					}}>{playing ? 'Ⅱ' : '▶'}</button>
-					<button type="button" title={`缩小${viewName}`} aria-label={`缩小${viewName}`} onClick={() => controlsRef.current?.changeView('out')}>−</button>
-					<button type="button" title={`放大${viewName}`} aria-label={`放大${viewName}`} onClick={() => controlsRef.current?.changeView('in')}>+</button>
-					<button type="button" title={`重置${viewName}视角`} aria-label={`重置${viewName}视角`} onClick={() => controlsRef.current?.changeView('reset')}>⟲</button>
+					<button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => controlsRef.current?.changeView('out')}>−</button>
+					<button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => controlsRef.current?.changeView('in')}>+</button>
+					<button type="button" title="Reset view" aria-label="Reset view" onClick={() => controlsRef.current?.changeView('reset')}>⟲</button>
 					{hasCupViews && (
 						<>
-							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('inside')}>杯内</button>
-							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('base')}>杯底</button>
+							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('inside')}>Inside</button>
+							<button type="button" className="cup-angle" onClick={() => controlsRef.current?.changeView('base')}>Base</button>
 						</>
 					)}
 				</div>

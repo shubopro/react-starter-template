@@ -3,7 +3,10 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { createMinnieCoatGeometry, createMinnieCoatMaps } from './minnieCoat'
 import { minnieGaits, sampleMinnieGait, sampleMinnieGallop, solveMinnieLeg } from './minnieGait'
 
-export type MinnieMotion = 'idle' | 'walk' | 'run' | 'scratch' | 'yawn' | 'pet' | 'pant' | 'snack' | 'eat' | 'drink' | 'sleep' | 'wake'
+export type MinnieMotion = 'idle' | 'walk' | 'run' | 'sit' | 'scratch' | 'yawn' | 'pet' | 'pant' | 'snack' | 'eat' | 'drink' | 'sleep' | 'wake'
+export const minnieScaleFactor = 1.20
+export const minnieSitDuration = 3100
+export const minnieSitTransition = 440
 
 type Dimensions = [x: number, y: number, z: number]
 type FleeceColor = (x: number, y: number, z: number, noise: number) => number
@@ -11,6 +14,9 @@ type FleeceProfile = (x: number, y: number, z: number) => Dimensions
 
 const cycle = Math.PI * 2
 const smooth = THREE.MathUtils.smoothstep
+const referenceScale = 0.97
+const referenceBowlDistance = 0.49
+export const minnieBowlDistance = referenceBowlDistance * minnieScaleFactor
 const fleeceTones = [0x25292c, 0x343a3d, 0x484f53, 0x626a6f, 0x858d91, 0xa5aaac, 0xcec9bb]
 const bowlFillRise = {
   eat: [-0.008, -0.008, 0, 0.015, 0.035, 0.050, 0.065, 0.087, 0.109],
@@ -21,11 +27,19 @@ function timer(seconds: number, length: number, rampIn: number, rampOut: number)
   return smooth(seconds, 0, rampIn) * (1 - smooth(seconds, length - rampOut, length))
 }
 
-function pivot(parent: THREE.Group, x = 0, y = 0, z = 0) {
+function pivot(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   const item = new THREE.Group()
   item.position.set(x, y, z)
   parent.add(item)
   return item
+}
+
+function legJoint(parent: THREE.Object3D, name: string, x: number, y: number, z: number) {
+  const joint = new THREE.Bone()
+  joint.name = name
+  joint.position.set(x, y, z)
+  parent.add(joint)
+  return joint
 }
 
 function fleeceTone(strength: number, noise: number) {
@@ -173,7 +187,7 @@ export function createMinnieModel(): {
 } {
   const root = new THREE.Group()
   root.name = 'Minnie'
-  root.scale.setScalar(0.97)
+  root.scale.setScalar(referenceScale * minnieScaleFactor)
   const body = pivot(root)
   const smoothGeometry = new THREE.SphereGeometry(1, 20, 14)
   const pawGeometry = new RoundedBoxGeometry(0.071, 0.041, 0.079, 2, 0.017)
@@ -201,7 +215,7 @@ export function createMinnieModel(): {
   const eyePupil = material(0x15151a, 0.25)
   const eyeShine = material(0xffece0, 0.32)
 
-  function volume(parent: THREE.Group, place: Dimensions, size: Dimensions, paint: THREE.Material) {
+  function volume(parent: THREE.Object3D, place: Dimensions, size: Dimensions, paint: THREE.Material) {
     const item = new THREE.Mesh(smoothGeometry, paint)
     item.position.set(...place)
     item.scale.set(...size)
@@ -212,15 +226,15 @@ export function createMinnieModel(): {
   }
 
   function volumeWithFleece(
-    parent: THREE.Group, position: Dimensions, size: Dimensions, paint: THREE.MeshStandardMaterial,
+    parent: THREE.Object3D, position: Dimensions, size: Dimensions, paint: THREE.MeshStandardMaterial,
     woolLength: number, seed: number, color: FleeceColor,
-    mask?: (x: number, y: number, z: number) => boolean, profile?: FleeceProfile, strandDetail?: 'body' | 'paw' | 'muzzle',
+    mask?: (x: number, y: number, z: number) => boolean, profile?: FleeceProfile, strandDetail?: 'body' | 'paw' | 'muzzle' | 'leg' | 'crown',
   ) {
     const hull = pivot(parent, ...position)
     const geometry = createMinnieCoatGeometry({
       size, undercoat: paint.color, length: woolLength, seed, color, mask, profile, strandDetail,
     })
-    const wool = new THREE.Mesh(geometry, strandDetail ? detailedFleece : paintedFleece)
+    const wool = new THREE.Mesh(geometry, strandDetail && strandDetail !== 'crown' ? detailedFleece : paintedFleece)
     wool.scale.set(...size)
     wool.castShadow = wool.receiveShadow = true
     hull.add(wool)
@@ -231,7 +245,39 @@ export function createMinnieModel(): {
   const trunkSize: Dimensions = [0.122, 0.122, 0.242]
   const trunk = volumeWithFleece(body, trunkPosition, trunkSize, coat, 0.029, 313,
     bodyFleece(trunkPosition, trunkSize), undefined, trunkContour, 'body')
-  const trunkFleece = trunk.children[0] as THREE.Mesh<THREE.BufferGeometry>
+  const unboundTrunk = trunk.children[0] as THREE.Mesh<THREE.BufferGeometry>
+  const trunkFleece = new THREE.SkinnedMesh(unboundTrunk.geometry, detailedFleece)
+  trunkFleece.name = 'Coat over pelvis, lumbar spine and rib cage'
+  trunkFleece.scale.copy(unboundTrunk.scale)
+  trunkFleece.castShadow = trunkFleece.receiveShadow = true
+  trunkFleece.frustumCulled = false
+  unboundTrunk.removeFromParent()
+  trunk.add(trunkFleece)
+
+  const pelvisOrigin = new THREE.Vector3(0, 0.350, -0.174)
+  const lumbarOrigin = new THREE.Vector3(0, 0.366, -0.076)
+  const thoraxOrigin = new THREE.Vector3(0, 0.376, 0.072)
+  const cervicalOrigin = new THREE.Vector3(0, 0.394, 0.141)
+  const pelvis = new THREE.Bone()
+  pelvis.name = 'Minnie pelvis'
+  pelvis.position.copy(pelvisOrigin)
+  const lumbar = legJoint(pelvis, 'Lumbar spine', 0, lumbarOrigin.y - pelvisOrigin.y, lumbarOrigin.z - pelvisOrigin.z)
+  const thorax = legJoint(lumbar, 'Thoracic spine and rib cage', 0, thoraxOrigin.y - lumbarOrigin.y, thoraxOrigin.z - lumbarOrigin.z)
+  const cervical = legJoint(thorax, 'Lower cervical joint', 0, cervicalOrigin.y - thoraxOrigin.y, cervicalOrigin.z - thoraxOrigin.z)
+  const trunkVertices = trunkFleece.geometry.getAttribute('position')
+  const trunkJoints = new Uint16Array(trunkVertices.count * 4)
+  const trunkSkin = new Float32Array(trunkVertices.count * 4)
+  for (let vertex = 0; vertex < trunkVertices.count; vertex++) {
+    const z = trunkPosition[2] + trunkVertices.getZ(vertex) * trunkSize[2]
+    const mid = smooth(z, -0.179, -0.067)
+    const ribs = smooth(z, -0.091, 0.087)
+    const neck = smooth(z, 0.106, 0.192)
+    const at = vertex * 4
+    trunkJoints.set([0, 1, 2, 3], at)
+    trunkSkin.set([1 - mid, mid * (1 - ribs), mid * ribs * (1 - neck), mid * ribs * neck], at)
+  }
+  trunkFleece.geometry.setAttribute('skinIndex', new THREE.BufferAttribute(trunkJoints, 4))
+  trunkFleece.geometry.setAttribute('skinWeight', new THREE.BufferAttribute(trunkSkin, 4))
   const trunkPoses = [1, -1].map((flex) => {
     const shape = trunkFleece.geometry.clone()
     const vertices = shape.attributes.position
@@ -263,15 +309,18 @@ export function createMinnieModel(): {
   const collarRest = -0.033
   const collarForward = 0.028
   const head = pivot(body, 0, headRest, headForward)
-  const neck = volumeWithFleece(head, [0, neckRestY, 0.032], [0.069, 0.083, 0.064], coat, 0.020, 198,
+  const neckRadius = 0.083
+  const neck = volumeWithFleece(head, [0, neckRestY, 0.032], [0.069, neckRadius, 0.064], coat, 0.020, 198,
     (x, y, z, noise) => fleeceTone(0.12 + 0.61 * smooth(z, 0.42, 0.88) * fleckBand(x, -0.29, 0.59)
       * (1 - smooth(y, 0.06, 0.70)), noise), undefined, (x, y, z) => [
       x * (1 + 0.12 * (1 - smooth(y, -0.76, 0.12))), y, z + 0.14 * y,
     ])
   neck.rotation.x = 0.16
+  neck.name = 'Neck coat connecting chest and skull'
   const face = volumeWithFleece(head, faceCenter, faceSize, coat, 0.011, 51, faceFleece, undefined, faceContour, 'muzzle')
   face.name = 'Continuous cheek and muzzle coat'
-  volumeWithFleece(head, [0.004, 0.180, 0.077], [0.094, 0.069, 0.090], coat, 0.020, 822, crownFleece)
+  volumeWithFleece(head, [0.004, 0.180, 0.077], [0.094, 0.069, 0.090], coat, 0.020, 822,
+    crownFleece, undefined, undefined, 'crown')
 
   const collar = pivot(head, 0, collarRest, collarForward)
   collar.rotation.x = 0.11
@@ -383,10 +432,12 @@ export function createMinnieModel(): {
     const middleLength = (rear ? 0.128 : 0.130) * legLengthScale
     const distalLength = (rear ? 0.062 : 0.042) * legLengthScale
     const homeZ = rear ? -0.165 : 0.133
-    const hip = pivot(body, side * (rear ? 0.084 : 0.081), hipHeight, homeZ)
-    const knee = pivot(hip, 0, -upperLength, 0)
-    const ankle = pivot(knee, 0, -middleLength, 0)
-    const foot = pivot(ankle, 0, -distalLength, 0)
+    const sideName = side < 0 ? 'Left' : 'Right'
+    const legName = `${sideName} ${rear ? 'rear' : 'front'}`
+    const hip = legJoint(body, `${legName} leg`, side * (rear ? 0.084 : 0.081), hipHeight, homeZ)
+    const knee = legJoint(hip, `${legName} knee`, 0, -upperLength, 0)
+    const ankle = legJoint(knee, `${legName} ankle`, 0, -middleLength, 0)
+    const foot = legJoint(ankle, `${legName} paw`, 0, -distalLength, 0)
     const upperSilver = rear ? (side > 0 ? 0.47 : 0.33) : side < 0 ? 0.71 : 0.12
     const lowerSilver = rear ? (side > 0 ? 0.62 : 0.46) : side > 0 ? 0.78 : 0.24
     const upperColor: FleeceColor = (x, y, z, noise) => fleeceTone(0.10
@@ -399,20 +450,63 @@ export function createMinnieModel(): {
       + (0.28 + lowerSilver * 0.43) * smooth(y, -0.28, 0.72) * fleckBand(x + z * 0.23, 0.10 * side, 0.66)
       + 0.09 * Math.sin(x * 13 - z * 6), noise)
 
-    volumeWithFleece(hip, [0, -0.052 * legLengthScale, rear ? -0.005 : 0.002],
-      [rear ? 0.047 : 0.039, 0.083 * legLengthScale, rear ? 0.049 : 0.044],
-      coat, 0.018, 39 + row * 2 + index, upperColor, undefined, (x, y, z) => {
-        const upper = smooth(y, -0.58, 0.63)
-        const inward = side * (rear ? 0.25 : 0.07) * upper
-        return [x * (0.91 + 0.18 * upper) - inward, y, z + (rear ? -0.12 : -0.065) * upper]
-      })
-    volumeWithFleece(knee, [0, -0.043 * legLengthScale, 0],
-      [rear ? 0.036 : 0.035, 0.073 * legLengthScale, rear ? 0.034 : 0.036],
-      coat, 0.016, 94 + row * 3 + index, upperColor)
-    volumeWithFleece(knee, [0, -0.102 * legLengthScale, 0.001], [0.031, 0.046 * legLengthScale, 0.033],
-      coat, 0.015, 147 + row * 3 + index, legColor)
-    volumeWithFleece(ankle, [0, -distalLength * 0.49, 0.003], [0.030, distalLength * 0.71, 0.032],
-      coat, 0.015, 383 + row * 3 + index, legColor)
+    const ankleDistance = upperLength + middleLength
+    const soleDistance = ankleDistance + distalLength
+    const top = 0.057
+    const bottom = soleDistance - 0.011
+    const center = (top - bottom) / 2
+    const dimensions: Dimensions = [rear ? 0.044 : 0.039, (top + bottom) / 2, rear ? 0.046 : 0.040]
+    const legProfile: FleeceProfile = (x, y, z) => {
+      const distance = -center - y * dimensions[1]
+      const upper = 1 - smooth(distance, 0.026, upperLength + 0.036)
+      const cuff = fleckBand(distance, ankleDistance + 0.009, 0.027)
+      const cap = Math.sqrt(smooth(distance, -top, -top + 0.079) * (1 - smooth(distance, bottom - 0.029, bottom)))
+      const radial = cap / Math.sqrt(Math.max(1e-8, 1 - y * y))
+      const underBody = 1 - smooth(distance, -0.043, 0.048)
+      const width = 0.030 + (rear ? 0.014 : 0.009) * upper + 0.002 * cuff
+      const depth = 0.031 + (rear ? 0.013 : 0.009) * upper + 0.001 * cuff
+      return [(x * width * radial - side * 0.032 * underBody) / dimensions[0], y,
+        (z * depth * radial - 0.005 * upper + 0.004 * cuff) / dimensions[2]]
+    }
+    const upperTint = new THREE.Color()
+    const lowerTint = new THREE.Color()
+    const surface = createMinnieCoatGeometry({
+      size: dimensions, undercoat: coat.color, length: 0.015, seed: 39 + row * 2 + index,
+      profile: legProfile, strandDetail: 'leg', color: (x, y, z, noise) => {
+        const distance = -center - y * dimensions[1]
+        const blend = smooth(distance, upperLength - 0.013, upperLength + 0.060)
+        upperTint.setHex(upperColor(x, 1 - distance / upperLength, z, noise))
+        lowerTint.setHex(legColor(x, (ankleDistance - distance) / 0.064, z, noise))
+        return upperTint.lerp(lowerTint, blend).getHex()
+      },
+    })
+    const positions = surface.getAttribute('position')
+    const joints = new Uint16Array(positions.count * 4)
+    const weights = new Float32Array(positions.count * 4)
+    for (let vertex = 0; vertex < positions.count; vertex++) {
+      const distance = -center - positions.getY(vertex) * dimensions[1]
+      const start = vertex * 4
+      const trunk = 1 - smooth(distance, -0.043, 0.030)
+      if (trunk > 0) {
+        joints.set([0, 1, 0, 0], start)
+        weights.set([trunk, 1 - trunk, 0, 0], start)
+      } else {
+        const flex = smooth(distance, upperLength - 0.041, upperLength + 0.040)
+        const hock = smooth(distance, ankleDistance - 0.031, ankleDistance + 0.022)
+        const toe = smooth(distance, soleDistance - 0.032, soleDistance - 0.010)
+        joints.set([1, 2, 3, 4], start)
+        weights.set([1 - flex, flex * (1 - hock), flex * hock * (1 - toe), flex * hock * toe], start)
+      }
+    }
+    surface.setAttribute('skinIndex', new THREE.BufferAttribute(joints, 4))
+    surface.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
+    const coatSkin = new THREE.SkinnedMesh(surface, detailedFleece)
+    coatSkin.name = `${legName} continuous leg coat`
+    coatSkin.position.y = center
+    coatSkin.scale.set(...dimensions)
+    coatSkin.castShadow = coatSkin.receiveShadow = true
+    coatSkin.frustumCulled = false
+    hip.add(coatSkin)
 
     const toes = new THREE.Mesh(pawGeometry, dark)
     toes.position.set(0, -0.003, 0.012)
@@ -421,12 +515,86 @@ export function createMinnieModel(): {
     foot.add(toes)
     volumeWithFleece(foot, [0, 0.009, 0.013], [0.034, 0.016, 0.036], dark,
       0.009, 301 + row * 3 + index, pawColor, (_x, y) => y > -0.26, undefined, 'paw')
-    return { hip, knee, ankle, foot, homeZ, upperLength, middleLength, distalLength, rear, side }
+    return { hip, knee, ankle, foot, coatSkin, homeZ, upperLength, middleLength, distalLength, rear, side }
   }))
+  body.add(pelvis)
+  root.updateMatrixWorld(true)
+  function bindCoat(coatMesh: THREE.SkinnedMesh, bones: THREE.Bone[]) {
+    const skeleton = new THREE.Skeleton(bones)
+    coatMesh.bind(skeleton)
+    const dispose = () => {
+      skeleton.dispose()
+      coatMesh.geometry.removeEventListener('dispose', dispose)
+    }
+    coatMesh.geometry.addEventListener('dispose', dispose)
+  }
+  bindCoat(trunkFleece, [pelvis, lumbar, thorax, cervical])
+  for (const { hip, knee, ankle, foot, coatSkin, rear } of legs) {
+    bindCoat(coatSkin, [rear ? pelvis : thorax, hip, knee, ankle, foot])
+  }
 
   const target = new THREE.Vector3()
   const bodyInverse = new THREE.Quaternion()
   const mealReach = new THREE.Vector3()
+  const bowlContact = new THREE.Vector3()
+  const chestAnchor = new THREE.Vector3(0, 0.369, 0.115)
+  const skullAnchor = new THREE.Vector3(0, 0.077, 0.046)
+  const neckUp = new THREE.Vector3(0, 1, 0)
+  const lowerNeck = new THREE.Vector3()
+  const neckAxis = new THREE.Vector3()
+  const neckTarget = new THREE.Vector3()
+  const neckFrame = new THREE.Quaternion()
+  const headInverse = new THREE.Quaternion()
+  const pelvisFrame = new THREE.Matrix4()
+  const lumbarFrame = new THREE.Matrix4()
+  const thoraxFrame = new THREE.Matrix4()
+  const cervicalFrame = new THREE.Matrix4()
+  const pelvisRest = new THREE.Matrix4().makeTranslation(-pelvisOrigin.x, -pelvisOrigin.y, -pelvisOrigin.z)
+  const thoraxRest = new THREE.Matrix4().makeTranslation(-thoraxOrigin.x, -thoraxOrigin.y, -thoraxOrigin.z)
+  const cervicalRest = new THREE.Matrix4().makeTranslation(-cervicalOrigin.x, -cervicalOrigin.y, -cervicalOrigin.z)
+  const skullPitch = new THREE.Quaternion()
+  const pitchAxis = new THREE.Vector3(1, 0, 0)
+  const beforeSpineMouth = new THREE.Vector3()
+  const afterSpineMouth = new THREE.Vector3()
+
+  function frameSpine(hips: number, lowBack: number, ribs: number, nape: number, sink = 0, reach = 0) {
+    pelvis.position.y = pelvisOrigin.y - sink
+    pelvis.rotation.x = hips
+    lumbar.rotation.x = lowBack
+    thorax.rotation.x = ribs
+    thorax.position.z = thoraxOrigin.z - lumbarOrigin.z + reach
+    cervical.rotation.x = nape
+    pelvis.updateMatrix()
+    lumbar.updateMatrix()
+    thorax.updateMatrix()
+    cervical.updateMatrix()
+    lumbarFrame.multiplyMatrices(pelvis.matrix, lumbar.matrix)
+    thoraxFrame.multiplyMatrices(lumbarFrame, thorax.matrix)
+    cervicalFrame.multiplyMatrices(thoraxFrame, cervical.matrix).multiply(cervicalRest)
+    thoraxFrame.multiply(thoraxRest)
+    pelvisFrame.multiplyMatrices(pelvis.matrix, pelvisRest)
+    skullPitch.setFromAxisAngle(pitchAxis, hips + lowBack + ribs + nape)
+  }
+
+  function followSpine() {
+    head.position.applyMatrix4(cervicalFrame)
+    head.quaternion.premultiply(skullPitch)
+    tail.position.applyMatrix4(pelvisFrame)
+  }
+
+  function connectNeck(weight: number) {
+    if (weight <= 0) return
+    lowerNeck.copy(chestAnchor).applyMatrix4(thoraxFrame).sub(head.position)
+      .applyQuaternion(headInverse.copy(head.quaternion).invert())
+    neckAxis.subVectors(skullAnchor, lowerNeck)
+    const span = neckAxis.length()
+    neckFrame.setFromUnitVectors(neckUp, neckAxis.multiplyScalar(1 / Math.max(span, 0.001)))
+    neck.position.lerp(neckTarget.lerpVectors(lowerNeck, skullAnchor, 0.5), weight)
+    neck.quaternion.slerp(neckFrame, weight)
+    neck.scale.y = THREE.MathUtils.lerp(1, span / (2 * neckRadius), weight)
+    collar.position.lerp(neckTarget.lerpVectors(lowerNeck, skullAnchor, 0.41), weight)
+    collar.quaternion.slerp(neckFrame, weight)
+  }
 
   function levelFoot(leg: typeof legs[number]) {
     leg.foot.quaternion.copy(body.quaternion).multiply(leg.hip.quaternion)
@@ -440,6 +608,7 @@ export function createMinnieModel(): {
     const foldedForeleg = rear ? 0 : resting
     hip.position.y = hipHeight - flex * 0.011 + 0.044 * foldedForeleg
     hip.position.z = homeZ * (1 - flex * 0.11) + stride * (rear ? 0.35 : 0.38)
+    hip.position.applyMatrix4(rear ? pelvisFrame : thoraxFrame)
     const angles = solveMinnieLeg({
       anchorY: hip.position.y, anchorZ: hip.position.z, pawY: target.y, pawZ: target.z,
       upperLength, middleLength, distalLength, rear,
@@ -453,8 +622,8 @@ export function createMinnieModel(): {
   }
 
   function flexTrunk(flex: number) {
-    trunkWeights[0] = Math.max(0, flex)
-    trunkWeights[1] = Math.max(0, -flex)
+    trunkWeights[0] = Math.max(0, flex) * 0.70
+    trunkWeights[1] = Math.max(0, -flex) * 0.70
     head.position.y -= 0.010 * flex
     head.position.z -= 0.016 * flex
     tail.position.y = 0.427 - 0.014 * flex
@@ -468,6 +637,7 @@ export function createMinnieModel(): {
     body.position.y = THREE.MathUtils.lerp(-bodyLowering, -0.210, resting) + breathRise
     body.rotation.set(0.035 * resting, 0, 0.041 * resting)
     flexTrunk(0.22 * resting)
+    frameSpine(-0.05 * resting, 0.074 * resting, -0.03 * resting, 0.01 * resting)
     head.position.y -= (headRest - 0.264) * headDown + breathRise * 0.85
     head.position.z -= 0.015 * headDown
     head.rotation.set(0.24 * headDown, -0.12 * headDown, 0.12 * headDown)
@@ -476,6 +646,7 @@ export function createMinnieModel(): {
     collar.position.y = THREE.MathUtils.lerp(collarRest, -0.011, headDown)
     collar.position.z = THREE.MathUtils.lerp(collarForward, 0.022, headDown)
     collar.rotation.x = 0.11 - 0.51 * headDown
+    connectNeck(smooth(resting, 0.25, 0.65))
     tail.rotation.set(0.58 * resting, 0.31 * resting, 0)
     for (const [index, ear] of ears.entries()) {
       const side = index === 0 ? -1 : 1
@@ -498,15 +669,15 @@ export function createMinnieModel(): {
 
   function pose(motion: MinnieMotion, seconds: number, bowlLevel = 2) {
     const breathing = Math.sin(seconds * 2.46)
+    frameSpine(0, 0, 0, 0)
     body.position.y = -bodyLowering + 0.002 * breathing
     body.rotation.set(0, 0, 0)
-    head.position.y = headRest
-    head.position.z = headForward
+    head.position.set(0, headRest, headForward)
     neck.position.set(0, neckRestY, 0.032)
-    neck.rotation.x = 0.16
-    collar.position.y = collarRest
-    collar.position.z = collarForward
-    collar.rotation.x = 0.11
+    neck.rotation.set(0.16, 0, 0)
+    neck.scale.y = 1
+    collar.position.set(0, collarRest, collarForward)
+    collar.rotation.set(0.11, 0, 0)
     flexTrunk(0)
     head.rotation.set(0.024 * Math.sin(seconds * 2.1), 0.050 * Math.sin(seconds * 0.8), 0)
     jaw.rotation.x = 0
@@ -527,6 +698,7 @@ export function createMinnieModel(): {
     let scratchReach = 0
     let scratchBeat = 0
     let foreReach = 0
+    let sit = 0
 
     if (motion === 'sleep' || motion === 'wake') {
       const sleeping = motion === 'sleep'
@@ -544,6 +716,7 @@ export function createMinnieModel(): {
         const rise = smooth(seconds, 0, 0.09)
         flex = rise * Math.cos((phase - 0.92) * cycle)
         flexTrunk(flex)
+        frameSpine(-0.105 * flex, 0.235 * flex, -0.108 * flex, -0.022 * flex)
         body.position.y += -0.033 - 0.005 * rise + 0.025 * extended + 0.023 * gathered
         flightLift = 0.032 * extended + 0.018 * gathered
         body.rotation.x = (0.043 + 0.089 * rise) * Math.cos((phase - 0.56) * cycle)
@@ -557,11 +730,13 @@ export function createMinnieModel(): {
         body.position.y += settle * (-0.027 + 0.0035 * Math.cos(tempo * 2))
         body.rotation.x = 0.011 * Math.cos(tempo * 2 - 0.6)
         body.rotation.z = 0.018 * Math.cos(tempo)
+        frameSpine(0, 0.017 * Math.cos(tempo * 2), -0.012 * Math.cos(tempo * 2), 0)
         head.rotation.x += 0.014 * Math.sin(tempo * 2 - 0.5)
         tail.rotation.y = 0.24 * Math.sin(tempo)
         for (const [index, ear] of ears.entries()) ear.rotation.x += 0.041 * Math.sin(tempo - index * 0.45)
       }
 
+      followSpine()
       bodyInverse.copy(body.quaternion).invert()
       for (const leg of legs) {
         const step = sampleMinnieGait(motion, seconds, leg.rear, leg.side, root.scale.x)
@@ -569,6 +744,14 @@ export function createMinnieModel(): {
         placePaw(leg, step.forward, step.lift + flightLift, flex, toePitch)
       }
       return
+    } else if (motion === 'sit') {
+      sit = timer(seconds, minnieSitDuration / 1000, minnieSitTransition / 1000, minnieSitTransition / 1000)
+      body.position.y -= 0.059 * sit
+      frameSpine(-0.68 * sit, -0.27 * sit, 0.72 * sit, 0.23 * sit, 0.134 * sit)
+      followSpine()
+      tail.rotation.x += 0.25 * sit
+      connectNeck(0.56 * sit)
+      foreReach = -0.058 * sit
     } else if (motion === 'scratch') {
       scratchReach = timer(seconds, 1.80, 0.29, 0.30)
       scratchBeat = Math.sin(seconds * 39)
@@ -642,11 +825,36 @@ export function createMinnieModel(): {
           tongueFullRest - compensation * Math.cos(jaw.rotation.x), feeding) + extension
         tongue.scale.z = THREE.MathUtils.lerp(tongueDepth * muzzleScale, tongueDepth, feeding)
       }
+      const atBowl = smooth(active, 0.39, 1)
+      if (atBowl > 0) {
+        if (drinking) bowlContact.copy(tongue.position).z += tongue.scale.z
+        else bowlContact.set(0, 0.001, muzzleForward(contact) - jawHingeZ)
+        bowlContact.applyQuaternion(jaw.quaternion).add(jaw.position)
+          .applyQuaternion(head.quaternion).add(head.position).applyQuaternion(body.quaternion).add(body.position)
+        // Keep the mouth at the existing bowl height and reach with the larger proportions.
+        const scaleDifference = referenceScale / root.scale.x - 1
+        const setback = (minnieBowlDistance - referenceBowlDistance) / root.scale.x
+        mealReach.set(0, bowlContact.y * scaleDifference, bowlContact.z * scaleDifference + setback)
+          .applyQuaternion(bodyInverse.copy(body.quaternion).invert())
+        head.position.addScaledVector(mealReach, atBowl)
+      }
+      function mouthInBody(result: THREE.Vector3) {
+        if (drinking) result.copy(tongue.position).z += tongue.scale.z
+        else result.set(0, 0.001, muzzleForward(contact) - jawHingeZ)
+        return result.applyQuaternion(jaw.quaternion).add(jaw.position)
+          .applyQuaternion(head.quaternion).add(head.position)
+      }
+      mouthInBody(beforeSpineMouth)
+      frameSpine(0, 0.032 * active, 0.072 * active, 0.112 * active, 0, 0.036 * active)
+      followSpine()
+      // Let the cervical joints lower the skull without displacing the contact point.
+      head.position.add(beforeSpineMouth.sub(mouthInBody(afterSpineMouth)))
+      connectNeck(smooth(active, 0.05, 0.62))
       foreReach = 0.028 * reach
     }
 
     bodyInverse.copy(body.quaternion).invert()
-    for (const leg of legs) placePaw(leg, leg.rear ? 0 : foreReach)
+    for (const leg of legs) placePaw(leg, leg.rear ? 0.064 * sit : foreReach)
     if (scratchReach > 0) {
       const leg = legs[2]
       leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, -1.53 + scratchBeat * 0.14, scratchReach)

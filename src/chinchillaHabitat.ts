@@ -24,14 +24,14 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   const cage = createChinchillaCage()
   cage.name = 'chinchilla-cage'
   const bounds = new THREE.Box3().setFromObject(cage, true)
-  const boards = new Map<THREE.Object3D, ChinchillaBoard>()
+  const boards = new Map<THREE.Mesh, ChinchillaBoard>()
   const boardBounds = new THREE.Box3()
   const shelves = Object.fromEntries(Object.entries(boardNames).map(([level, name]) => {
     const board = cage.getObjectByName(name)
-    if (!board) throw new Error(`Missing chinchilla enclosure board: ${level}`)
+    if (!(board instanceof THREE.Mesh)) throw new Error(`Missing chinchilla enclosure board: ${level}`)
     boards.set(board, level as ChinchillaBoard)
     const edge = cage.getObjectByName(`${name}-edge`)
-    if (edge) boards.set(edge, level as ChinchillaBoard)
+    if (edge instanceof THREE.Mesh) boards.set(edge, level as ChinchillaBoard)
     boardBounds.setFromObject(board, true)
     return [level, {
       x: board.position.x, y: boardBounds.max.y, z: board.position.z,
@@ -39,17 +39,19 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     }]
   })) as Record<ChinchillaBoard, { x: number; y: number; z: number; width: number; depth: number }>
 
-  const outlineMaterial = new THREE.LineBasicMaterial({ color: 0xffbc61, toneMapped: false })
-  const outlines = new Map<ChinchillaDestination, THREE.Object3D>()
-  for (const board of Object.keys(shelves) as ChinchillaBoard[]) {
-    const { x, y, z, width, depth } = shelves[board]
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const
-    const perimeter = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners.map(([side, near]) =>
-      new THREE.Vector3(x + side * width / 2, y + 0.008, z + near * depth / 2))), outlineMaterial)
-    perimeter.visible = false
-    perimeter.raycast = () => {}
-    outlines.set(board, perimeter)
-    cage.add(perimeter)
+  const amber = 0xffbc61
+  const boardHighlight = new THREE.MeshBasicMaterial({
+    color: amber, transparent: true, opacity: 0.55, toneMapped: false, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  })
+  const highlights = new Map<THREE.Mesh, ChinchillaDestination>()
+  for (const [wood, board] of boards) {
+    const tint = new THREE.Mesh(wood.geometry, boardHighlight)
+    tint.name = `${wood.name}-highlight`
+    tint.visible = false
+    tint.raycast = () => {}
+    wood.add(tint)
+    highlights.set(tint, board)
   }
 
   const animal = new THREE.Group()
@@ -73,12 +75,13 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   wheelOpening.position.set(chinchillaWheel.x, chinchillaWheel.y, chinchillaWheel.z + chinchillaWheel.treadWidth / 2)
   cage.add(wheelOpening)
   const wheelOutline = new THREE.Mesh(new THREE.RingGeometry(chinchillaWheel.radius - 0.026, chinchillaWheel.radius + 0.004, 48),
-    new THREE.MeshBasicMaterial({ color: 0xffbc61, side: THREE.DoubleSide, toneMapped: false }))
+    new THREE.MeshBasicMaterial({ color: amber, side: THREE.DoubleSide, toneMapped: false }))
+  wheelOutline.name = 'chinchilla-wheel-highlight'
   wheelOutline.position.copy(wheelOpening.position)
   wheelOutline.position.z += 0.007
   wheelOutline.visible = false
   wheelOutline.raycast = () => {}
-  outlines.set('wheel', wheelOutline)
+  highlights.set(wheelOutline, 'wheel')
   cage.add(wheelOutline)
   const cameraLocal = new THREE.Vector3()
 
@@ -130,7 +133,7 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
     if (!hit) return hits.length ? 'wheel' : null
     if (hit.object === body) return 'chinchilla'
     if (wheel?.getObjectById(hit.object.id)) return 'wheel'
-    return boards.get(hit.object) ?? null
+    return hit.object instanceof THREE.Mesh ? boards.get(hit.object) ?? null : null
   }
 
   function approach(board: ChinchillaBoard, cameraPosition: THREE.Vector3) {
@@ -140,7 +143,7 @@ export function createChinchillaHabitat(options?: Parameters<typeof createChinch
   }
 
   function highlight(target: ChinchillaTarget | null) {
-    for (const [name, outline] of outlines) outline.visible = name === target
+    for (const [mesh, name] of highlights) mesh.visible = name === target
   }
 
   function tap(target: ChinchillaTarget, double: boolean, cameraPosition: THREE.Vector3) {
