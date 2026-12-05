@@ -15,13 +15,10 @@ type FleeceProfile = (x: number, y: number, z: number) => Dimensions
 const cycle = Math.PI * 2
 const smooth = THREE.MathUtils.smoothstep
 const referenceScale = 0.97
-const referenceBowlDistance = 0.49
-export const minnieBowlDistance = referenceBowlDistance * minnieScaleFactor
+export const minnieBowlDistance = 0.538
 const fleeceTones = [0x25292c, 0x343a3d, 0x484f53, 0x626a6f, 0x858d91, 0xa5aaac, 0xcec9bb]
-const bowlFillRise = {
-  eat: [-0.008, -0.008, 0, 0.015, 0.035, 0.050, 0.065, 0.087, 0.109],
-  drink: [-0.016, -0.016, 0, 0.019, 0.037, 0.057, 0.076, 0.093, 0.109],
-}
+const foodContactHeight = [0.084, 0.084, 0.094, 0.109, 0.128, 0.142, 0.157, 0.178, 0.200]
+const waterContactHeight = [0.074, 0.074, 0.090, 0.109, 0.127, 0.147, 0.166, 0.183, 0.199]
 
 function timer(seconds: number, length: number, rampIn: number, rampOut: number) {
   return smooth(seconds, 0, rampIn) * (1 - smooth(seconds, length - rampOut, length))
@@ -535,8 +532,6 @@ export function createMinnieModel(): {
 
   const target = new THREE.Vector3()
   const bodyInverse = new THREE.Quaternion()
-  const mealReach = new THREE.Vector3()
-  const bowlContact = new THREE.Vector3()
   const chestAnchor = new THREE.Vector3(0, 0.369, 0.115)
   const skullAnchor = new THREE.Vector3(0, 0.077, 0.046)
   const neckUp = new THREE.Vector3(0, 1, 0)
@@ -554,15 +549,21 @@ export function createMinnieModel(): {
   const cervicalRest = new THREE.Matrix4().makeTranslation(-cervicalOrigin.x, -cervicalOrigin.y, -cervicalOrigin.z)
   const skullPitch = new THREE.Quaternion()
   const pitchAxis = new THREE.Vector3(1, 0, 0)
-  const beforeSpineMouth = new THREE.Vector3()
-  const afterSpineMouth = new THREE.Vector3()
+  const neckLink = new THREE.Vector3(0, headRest, headForward).add(skullAnchor).sub(cervicalOrigin)
+  const neckLength = neckLink.length()
+  const neckRestAngle = Math.atan2(neckLink.z, neckLink.y)
+  const feedingBase = new THREE.Vector3()
+  const feedingSocket = new THREE.Vector3()
+  const feedingTarget = new THREE.Vector3()
+  const feedingMouth = new THREE.Vector3()
+  const feedingFrame = new THREE.Quaternion()
+  const jawFrame = new THREE.Quaternion()
 
-  function frameSpine(hips: number, lowBack: number, ribs: number, nape: number, sink = 0, reach = 0) {
+  function frameSpine(hips: number, lowBack: number, ribs: number, nape: number, sink = 0) {
     pelvis.position.y = pelvisOrigin.y - sink
     pelvis.rotation.x = hips
     lumbar.rotation.x = lowBack
     thorax.rotation.x = ribs
-    thorax.position.z = thoraxOrigin.z - lumbarOrigin.z + reach
     cervical.rotation.x = nape
     pelvis.updateMatrix()
     lumbar.updateMatrix()
@@ -594,6 +595,81 @@ export function createMinnieModel(): {
     neck.scale.y = THREE.MathUtils.lerp(1, span / (2 * neckRadius), weight)
     collar.position.lerp(neckTarget.lerpVectors(lowerNeck, skullAnchor, 0.41), weight)
     collar.quaternion.slerp(neckFrame, weight)
+  }
+
+  function lowerForMeal(drinking: boolean, active: number, feeding: number, fill: number, beat: number) {
+    const lean = 0.099
+    const lowBack = 0.034
+    const ribs = 0.074
+    let bowlDrop = THREE.MathUtils.lerp(drinking ? 0.056 : 0.068, 0.020, smooth(fill, 1, 8))
+    const chew = drinking ? 0.066 + 0.091 * beat : 0.05 + 0.19 * beat
+    jaw.rotation.x = chew * feeding
+    jawFrame.setFromAxisAngle(pitchAxis, chew)
+    if (drinking) {
+      const naturalTongue = 0.284 - muzzleForward(0.284)
+      const tongueY = 0.009 - naturalTongue * Math.sin(chew)
+      const tongueZ = tongueFullRest - naturalTongue * Math.cos(chew) + 0.048 * beat
+      tongue.position.y = THREE.MathUtils.lerp(0.009, tongueY, feeding)
+      tongue.position.z = THREE.MathUtils.lerp(tongueRest, tongueZ, feeding)
+      tongue.scale.z = THREE.MathUtils.lerp(tongueDepth * muzzleScale, tongueDepth, feeding)
+      tongue.visible = feeding > 0.7 && beat > 0.46
+      feedingMouth.set(0, tongueY, tongueZ + tongueDepth)
+    } else {
+      feedingMouth.set(0, 0.001, muzzleForward(jawHingeZ + jawCenter + jawDepth) - jawHingeZ)
+    }
+    feedingMouth.applyQuaternion(jawFrame).add(jaw.position).sub(skullAnchor)
+
+    // Solve two rigid links at full reach, then ease into their joint angles.
+    frameSpine(0, lowBack, ribs, 0)
+    feedingBase.copy(cervicalOrigin).applyMatrix4(cervicalFrame)
+    const height = drinking ? waterContactHeight[fill] + 0.020 * (1 - beat) - 0.006 * beat
+      : foodContactHeight[fill] + 0.004 * (beat - 0.5)
+    const inset = drinking ? 0.061 - fill * 0.0012 : fill <= 2 ? 0.050 : 0.083 - fill * 0.0012
+    const mouthLength = feedingMouth.length()
+    const forward = (minnieBowlDistance - inset) / root.scale.x
+    const vertical = height / root.scale.x
+    feedingFrame.setFromAxisAngle(pitchAxis, lean)
+    feedingSocket.copy(feedingBase).applyQuaternion(feedingFrame)
+    const lowerY = feedingSocket.y + body.position.y - bowlDrop
+    const remaining = Math.abs(forward - feedingSocket.z)
+    const maximum = neckLength + mouthLength - 0.005
+    const allowedDrop = Math.sqrt(Math.max(0, maximum * maximum - remaining * remaining))
+    bowlDrop += THREE.MathUtils.clamp(lowerY - vertical - allowedDrop, 0, 0.041)
+    feedingFrame.setFromAxisAngle(pitchAxis, -lean)
+    feedingTarget.set(0, vertical - (body.position.y - bowlDrop), forward)
+      .applyQuaternion(feedingFrame).sub(feedingBase)
+    const distance = THREE.MathUtils.clamp(feedingTarget.length(), Math.abs(neckLength - mouthLength) + 0.001,
+      neckLength + mouthLength - 0.001)
+    feedingTarget.normalize()
+    const along = (neckLength * neckLength + distance * distance - mouthLength * mouthLength) / (2 * distance)
+    const rise = Math.sqrt(Math.max(0, neckLength * neckLength - along * along))
+    feedingSocket.set(0, feedingTarget.y * along + feedingTarget.z * rise, feedingTarget.z * along - feedingTarget.y * rise)
+    const neckPitch = Math.atan2(feedingSocket.z, feedingSocket.y) - neckRestAngle
+    const headPitch = Math.atan2(feedingTarget.z * distance - feedingSocket.z, feedingTarget.y * distance - feedingSocket.y)
+      - Math.atan2(feedingMouth.z, feedingMouth.y)
+
+    const leanIn = smooth(active, 0.20, 1)
+    body.position.y -= bowlDrop * leanIn
+    body.rotation.x = lean * leanIn
+    frameSpine(0, lowBack * leanIn, ribs * leanIn, neckPitch * active - (lowBack + ribs) * leanIn)
+    feedingBase.copy(cervicalOrigin).applyMatrix4(cervicalFrame)
+    feedingFrame.setFromAxisAngle(pitchAxis, neckPitch * active)
+    neckAxis.copy(neckLink).applyQuaternion(feedingFrame).add(feedingBase)
+    head.rotation.set(THREE.MathUtils.lerp(head.rotation.x, headPitch, active), head.rotation.y * (1 - active), 0)
+    head.position.copy(neckAxis).sub(feedingSocket.copy(skullAnchor).applyQuaternion(head.quaternion))
+
+    // The neck coat and collar rotate around the same lower cervical joint as the skull.
+    headInverse.copy(head.quaternion).invert()
+    const alignToNeck = (part: THREE.Group, y: number, z: number, restPitch: number) => {
+      part.position.set(0, headRest + y - cervicalOrigin.y, headForward + z - cervicalOrigin.z)
+        .applyQuaternion(feedingFrame).add(feedingBase).sub(head.position).applyQuaternion(headInverse)
+      neckFrame.setFromAxisAngle(pitchAxis, neckPitch * active + restPitch)
+      part.quaternion.multiplyQuaternions(headInverse, neckFrame)
+    }
+    const deepDip = active * (1 - smooth(fill, 2, 5))
+    alignToNeck(neck, neckRestY - 0.017 * deepDip, 0.032 - 0.028 * deepDip, 0.16)
+    alignToNeck(collar, collarRest - 0.022 * active - 0.011 * deepDip, collarForward - 0.021 * deepDip, 0.11)
+    for (const ear of ears) ear.rotation.x += 0.62 * active
   }
 
   function levelFoot(leg: typeof legs[number]) {
@@ -796,61 +872,10 @@ export function createMinnieModel(): {
     } else if (motion === 'eat' || motion === 'drink') {
       const drinking = motion === 'drink'
       const active = timer(seconds, drinking ? 2.10 : 2.24, 0.39, 0.41)
-      const reach = smooth(seconds, 0, 0.27) * active
       const beat = 0.5 + 0.5 * Math.sin(seconds * (drinking ? 28 : 22))
       const feeding = smooth(active, 0.75, 1)
       const fill = THREE.MathUtils.clamp(Math.round(bowlLevel), 0, 8)
-      const fillHeight = bowlFillRise[motion][fill] ?? 0
-      body.position.y -= 0.023 * active
-      body.rotation.x = 0.079 * active
-      // Reach the food or water surface from the lowered standing pose.
-      head.position.y += ((drinking ? 0.025 : -0.049) + fillHeight + headLowering) * active
-        + (drinking ? -0.012 : 0.014) * beat * feeding
-      head.position.z += (drinking || fill > 1 ? 0.110 : 0.144) * reach
-      head.rotation.x = 1.049 * active + (drinking ? 0.018 : 0.034) * beat * feeding
-      head.rotation.y *= 1 - active
-      jaw.rotation.x = (drinking ? 0.066 + 0.091 * beat : 0.05 + 0.19 * beat) * feeding
-      const contact = drinking ? 0.284 : jawHingeZ + jawCenter + jawDepth
-      const compensation = (contact - muzzleForward(contact)) * smooth(active, 0.36, 1) * reach
-      mealReach.set(0, 0, compensation).applyQuaternion(head.quaternion)
-      head.position.add(mealReach)
-      neck.position.z -= compensation
-      collar.position.z -= compensation
-      tongue.visible = drinking && feeding > 0.7 && beat > 0.46
-      if (drinking) {
-        const extension = 0.048 * beat * feeding
-        // Follow the established water contact while the shorter muzzle reaches for the bowl.
-        tongue.position.y -= compensation * Math.sin(jaw.rotation.x) * feeding
-        tongue.position.z = THREE.MathUtils.lerp(tongueRest,
-          tongueFullRest - compensation * Math.cos(jaw.rotation.x), feeding) + extension
-        tongue.scale.z = THREE.MathUtils.lerp(tongueDepth * muzzleScale, tongueDepth, feeding)
-      }
-      const atBowl = smooth(active, 0.39, 1)
-      if (atBowl > 0) {
-        if (drinking) bowlContact.copy(tongue.position).z += tongue.scale.z
-        else bowlContact.set(0, 0.001, muzzleForward(contact) - jawHingeZ)
-        bowlContact.applyQuaternion(jaw.quaternion).add(jaw.position)
-          .applyQuaternion(head.quaternion).add(head.position).applyQuaternion(body.quaternion).add(body.position)
-        // Keep the mouth at the existing bowl height and reach with the larger proportions.
-        const scaleDifference = referenceScale / root.scale.x - 1
-        const setback = (minnieBowlDistance - referenceBowlDistance) / root.scale.x
-        mealReach.set(0, bowlContact.y * scaleDifference, bowlContact.z * scaleDifference + setback)
-          .applyQuaternion(bodyInverse.copy(body.quaternion).invert())
-        head.position.addScaledVector(mealReach, atBowl)
-      }
-      function mouthInBody(result: THREE.Vector3) {
-        if (drinking) result.copy(tongue.position).z += tongue.scale.z
-        else result.set(0, 0.001, muzzleForward(contact) - jawHingeZ)
-        return result.applyQuaternion(jaw.quaternion).add(jaw.position)
-          .applyQuaternion(head.quaternion).add(head.position)
-      }
-      mouthInBody(beforeSpineMouth)
-      frameSpine(0, 0.032 * active, 0.072 * active, 0.112 * active, 0, 0.036 * active)
-      followSpine()
-      // Let the cervical joints lower the skull without displacing the contact point.
-      head.position.add(beforeSpineMouth.sub(mouthInBody(afterSpineMouth)))
-      connectNeck(smooth(active, 0.05, 0.62))
-      foreReach = 0.028 * reach
+      lowerForMeal(drinking, active, feeding, fill, beat)
     }
 
     bodyInverse.copy(body.quaternion).invert()

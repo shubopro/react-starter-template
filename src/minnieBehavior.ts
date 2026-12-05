@@ -37,6 +37,7 @@ const runDuration = 950;
 const runCooldown = 8_500;
 const { water, food } = minnieBowlPositions;
 const mealSpots = { food: { x: food.x - minnieBowlDistance, z: food.z }, water: { x: water.x - minnieBowlDistance, z: water.z } };
+const mealApproachOffset = 0.40;
 const mealMotions = { food: 'eat', water: 'drink' } as const;
 const drinkingSpot = mealSpots.water;
 const galleryRestSpot = { x: 3.53, z: 2.52 };
@@ -301,8 +302,15 @@ export function createMinnieBehavior(
 
 	function startMeal(kind: MinnieBowl) {
 		const destination = mealSpots[kind];
-		const path = distance(root.position, destination) < 0.12 ? [destination] : navigate(root.position, destination, true);
-		if (!path.length || distance(path[path.length - 1], destination) > 0.02) return;
+		let path: FloorPoint[] = [destination];
+		if (distance(root.position, destination) >= 0.02) {
+			// Approach from the side so the last walking stride clears the bowl.
+			const besideBowl = { x: destination.x, z: destination.z - mealApproachOffset };
+			path = distance(root.position, besideBowl) < 0.12
+				? [besideBowl] : navigate(root.position, besideBowl, true);
+			if (!path.length || distance(path[path.length - 1], besideBowl) > 0.02) return;
+			path.push(destination);
+		}
 		mealTarget = kind;
 		route = path;
 		roamGoal = undefined;
